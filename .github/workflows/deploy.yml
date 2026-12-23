@@ -76,6 +76,18 @@ jobs:
               --env-file ~/finbot/backend/.env \
               finbot-backend:latest
 
-            sleep 2
-            curl -sf http://127.0.0.1:4000/health
+            # Antes de responder actualiza la base, y eso puede tardar varios segundos.
+            OK=0
+            for i in $(seq 1 30); do
+              if curl -sf http://127.0.0.1:4000/health; then
+                OK=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "$OK" != "1" ]; then
+              echo "La versión en producción no responde."
+              docker logs finbot-backend --tail 50 || true
+              exit 1
+            fi
             echo "Despliegue completado."

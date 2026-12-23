@@ -58,7 +58,7 @@ const CuentasView = {
 
     container.innerHTML = `
       <div class="section-header">
-        <div class="text-dim">${cuentas.length} cuenta(s) registrada(s)</div>
+        <div class="text-dim">${plural(cuentas.length, 'cuenta registrada', 'cuentas registradas')}</div>
         <button class="btn" id="add-cuenta">+ Nueva cuenta</button>
       </div>
       <div class="grid cols-1">${cards}</div>
@@ -73,7 +73,7 @@ const CuentasView = {
         const id = btn.dataset.del;
         const usada = Storage.get('transacciones').some(t => String(t.cuentaId) === String(id) || String(t.cuentaDestinoId) === String(id));
         const msg = usada
-          ? '¿Eliminar esta cuenta? Tiene transacciones asociadas que conservarán la referencia histórica.'
+          ? '¿Eliminar esta cuenta? Sus movimientos se conservan en el historial, pero quedan marcados como "Cuenta eliminada".'
           : '¿Eliminar esta cuenta?';
         UI.confirmAction(msg, () => {
           Storage.remove('cuentas', id);

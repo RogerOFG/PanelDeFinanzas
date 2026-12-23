@@ -1,24 +1,28 @@
 // Utilidades de formato y cálculo compartidas entre vistas.
 
+// Crear un formateador Intl cuesta mucho más que usarlo: se comparten entre las listas largas.
+const FMT_ENTERO = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
+const FMT_CENTAVOS = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const FMT_FECHA = new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: 'short', year: 'numeric' });
+const FMT_FECHA_CORTA = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short' });
+
 function formatMoney(monto, moneda) {
   const n = Number(monto || 0);
-  const symbol = moneda === 'USD' ? 'US$' : '$';
-  const sign = n < 0 ? '-' : '';
-  const maxDecimals = moneda === 'USD' ? 2 : 0; // el peso colombiano no se muestra con centavos
-  const formatted = Math.abs(n).toLocaleString('es-CO', { minimumFractionDigits: 0, maximumFractionDigits: maxDecimals });
-  return `${sign}${symbol}${formatted}`;
+  // El peso colombiano no se muestra con centavos; el dólar, solo si los tiene.
+  const formato = moneda === 'USD' && !Number.isInteger(n) ? FMT_CENTAVOS : FMT_ENTERO;
+  return `${n < 0 ? '-' : ''}${moneda === 'USD' ? 'US$' : '$'}${formato.format(Math.abs(n))}`;
+}
+
+function plural(n, uno, varios) {
+  return `${FMT_ENTERO.format(n)} ${n === 1 ? uno : varios}`;
 }
 
 function toBaseCurrency(monto, moneda) {
-  const { tasaCambio } = Storage.get('config') || {};
   const rate = Storage.load().config.tasaCambio || 4000;
   if (moneda === 'USD') return Number(monto || 0) * rate;
   return Number(monto || 0);
 }
 
-// Convierte un objeto Date a 'YYYY-MM-DD' usando la fecha LOCAL del navegador
-// (no UTC) — toISOString() se adelanta un día para husos negativos como
-// Colombia (UTC-5) cuando ya es de noche.
 // Fecha del día `dia` en el mes (y, m), limitado al último día del mes: el 31 en
 // noviembre es el 30, no el 1-dic. `m` puede salirse de 0-11 (se normaliza como Date).
 function fechaDiaMes(y, m, dia) {
@@ -27,6 +31,9 @@ function fechaDiaMes(y, m, dia) {
   return new Date(base.getFullYear(), base.getMonth(), Math.min(dia, ultimo));
 }
 
+// Convierte un objeto Date a 'YYYY-MM-DD' usando la fecha LOCAL del navegador
+// (no UTC) — toISOString() se adelanta un día para husos negativos como
+// Colombia (UTC-5) cuando ya es de noche.
 function dateToISOLocal(date) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -40,8 +47,13 @@ function todayISO() {
 
 function formatDate(iso) {
   if (!iso) return '—';
-  const d = new Date(iso + 'T00:00:00');
-  return d.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' });
+  return FMT_FECHA.format(new Date(iso + 'T00:00:00'));
+}
+
+// "20 de dic" si es de este año; con año si no. Para filas donde el espacio es poco.
+function formatDateCorta(iso) {
+  if (!iso) return '—';
+  return iso.slice(0, 4) === todayISO().slice(0, 4) ? FMT_FECHA_CORTA.format(new Date(iso + 'T00:00:00')) : formatDate(iso);
 }
 
 function daysUntil(iso) {
@@ -133,6 +145,11 @@ const CATEGORIA_LABELS = {
   ventas: 'Ventas',
   prestamo_recibido: 'Préstamo recibido',
   devolucion_prestamo: 'Devolución préstamo',
+  // Asignadas por la app, no por el usuario
+  prestamos: 'Préstamos',
+  suscripcion_familiar: 'Pagos de miembros',
+  tarjeta_credito: 'Tarjeta de crédito',
+  ajuste: 'Ajuste de saldo',
   otros: 'Otros'
 };
 
@@ -143,8 +160,8 @@ function formatCategoria(cat) {
   return cleaned ? cleaned[0].toUpperCase() + cleaned.slice(1) : '';
 }
 
-const ICON_EDIT = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>';
-const ICON_TRASH = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2m3 0-1 14a2 2 0 01-2 2H7a2 2 0 01-2-2L4 6"/></svg>';
+const ICON_EDIT = '<svg role="img" aria-label="Editar" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>';
+const ICON_TRASH = '<svg role="img" aria-label="Eliminar" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2m3 0-1 14a2 2 0 01-2 2H7a2 2 0 01-2-2L4 6"/></svg>';
 const ICON_CHECK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg>';
 
 const ICON_ACCOUNT_TIPO = {
@@ -155,7 +172,7 @@ const ICON_ACCOUNT_TIPO = {
 };
 const ACCOUNT_TIPO_COLOR = { banco: 'var(--accent)', efectivo: 'var(--warning)', inversion: 'var(--accent-2)', terceros: 'var(--text-dim)' };
 
-const ICON_BACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>';
+const ICON_BACK = '<svg role="img" aria-label="Volver" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>';
 const ICON_CALENDAR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
 const ICON_CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>';
 const ICON_USERS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3"/><path d="M2 20v-1a5 5 0 015-5h1"/><circle cy="8" cx="17" r="2.5"/><path d="M15.5 13.2A4 4 0 0122 17v1"/></svg>';
@@ -222,8 +239,11 @@ const ICON_CATEGORIA = {
   inversiones: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>',
   regalos: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="8" width="18" height="13" rx="1"/><path d="M12 8v13M3 12h18"/><path d="M12 8C9 8 8 6.5 8 5a2 2 0 014 0c0-1.5-1-3-4-3M12 8c3 0 4-1.5 4-3a2 2 0 00-4 0c0-1.5 1-3 4-3"/></svg>',
   ventas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 12.6L12 21.2 2.8 12 11.4 3.4 20.6 12.6z"/><circle cx="8" cy="8" r="1.5"/></svg>',
+  suscripcion_familiar: ICON_USERS,
+  tarjeta_credito: ICON_CARD,
   otros: ICON_DOTS
 };
+ICON_CATEGORIA.prestamos = ICON_CATEGORIA.prestamo_otorgado;
 
 // Color por categoría (reutiliza los tokens del sistema, no colores nuevos).
 const CATEGORIA_COLOR = {

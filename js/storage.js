@@ -25,9 +25,10 @@ async function apiFetch(path, options = {}) {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers || {})
     }
-  });
+  }).catch(() => { throw new Error('Sin conexión con el servidor'); });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    if (res.status === 401) Auth.sesionVencida();
     throw new Error(body.error || `Error de red (${res.status})`);
   }
   if (res.status === 204) return null;
@@ -72,6 +73,14 @@ const Storage = {
       }
     };
     this._ready = true;
+    App.updateNotifDot();
+  },
+
+  // Un registro recién creado aún no tiene su ID real: editarlo o borrarlo fallaría en el servidor.
+  _guardando(id) {
+    if (!String(id).startsWith('tmp_')) return false;
+    UI.toast('Aún se está guardando, intenta de nuevo en un segundo', 'warn');
+    return true;
   },
 
   load() {
@@ -102,8 +111,11 @@ const Storage = {
     apiFetch(ENDPOINTS[collection], { method: 'POST', body: JSON.stringify(obj) })
       .then(created => {
         const idx = this._db[collection].findIndex(i => i.id === tempId);
-        if (idx !== -1) this._db[collection][idx] = created;
+        // Mismo objeto: un formulario ya abierto sobre él pasa a tener el ID real.
+        if (idx !== -1) Object.assign(this._db[collection][idx], created);
+        else if (!this.find(collection, created.id)) this._db[collection].push(created); // hubo una recarga mientras se guardaba
         if (onSuccess) onSuccess(created);
+        else App.renderCurrentView(); // los botones ya dibujados apuntan al ID temporal
       })
       .catch(err => {
         this._db[collection] = this._db[collection].filter(i => i.id !== tempId);
@@ -116,7 +128,7 @@ const Storage = {
 
   update(collection, id, patch, onError, onSuccess) {
     const item = this.find(collection, id);
-    if (!item) return null;
+    if (!item || this._guardando(id)) return null;
     const before = { ...item };
     Object.assign(item, patch);
 
@@ -132,11 +144,17 @@ const Storage = {
   },
 
   remove(collection, id) {
+    if (this._guardando(id)) {
+      const rechazo = Promise.reject(new Error('Aún se está guardando'));
+      rechazo.catch(() => {});
+      return rechazo;
+    }
     const removed = this._db[collection].find(i => String(i.id) === String(id));
     this._db[collection] = this._db[collection].filter(i => String(i.id) !== String(id));
     const p = apiFetch(`${ENDPOINTS[collection]}/${id}`, { method: 'DELETE' })
       .catch(err => {
         if (removed) this._db[collection].push(removed);
+        App.renderCurrentView();
         UI.toast('No se pudo eliminar: ' + err.message, 'danger');
         throw err;
       });

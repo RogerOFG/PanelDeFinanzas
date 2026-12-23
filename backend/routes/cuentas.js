@@ -1,8 +1,6 @@
-const express = require('express');
 const pool = require('../db');
-const router = express.Router();
-
-const errorDb = (res, e) => res.status(e.code && /^22/.test(e.code) ? 400 : 500).json({ error: e.message });
+const { crearRouter, responderError, hoyBogota } = require('../util');
+const router = crearRouter();
 
 router.get('/', async (req, res) => {
   try {
@@ -11,7 +9,7 @@ router.get('/', async (req, res) => {
       [req.usuario.id]
     );
     res.json(rows);
-  } catch (e) { errorDb(res, e); }
+  } catch (e) { responderError(res, e); }
 });
 
 router.post('/', async (req, res) => {
@@ -23,7 +21,7 @@ router.post('/', async (req, res) => {
       [req.usuario.id, nombre, tipo, moneda, saldo || 0, titular || null, notas || null]
     );
     res.status(201).json(rows[0]);
-  } catch (e) { errorDb(res, e); }
+  } catch (e) { responderError(res, e); }
 });
 
 // El saldo solo cambia si el usuario lo editó (saldoEditado); la diferencia queda como transacción de ajuste.
@@ -53,8 +51,8 @@ router.put('/:id', async (req, res) => {
         nuevoSaldo = s;
         await client.query(
           `INSERT INTO transacciones (usuario_id, cuenta_id, tipo, monto, categoria, descripcion, fecha)
-           VALUES ($1,$2,$3,$4,'ajuste','Ajuste manual de saldo', CURRENT_DATE);`,
-          [req.usuario.id, req.params.id, diff > 0 ? 'ingreso' : 'gasto', Math.abs(diff)]
+           VALUES ($1,$2,$3,$4,'ajuste','Ajuste manual de saldo', $5);`,
+          [req.usuario.id, req.params.id, diff > 0 ? 'ingreso' : 'gasto', Math.abs(diff), hoyBogota()]
         );
       }
     }
@@ -67,7 +65,7 @@ router.put('/:id', async (req, res) => {
     res.json(rows[0]);
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
-    errorDb(res, e);
+    responderError(res, e);
   } finally {
     client.release();
   }
@@ -100,7 +98,7 @@ router.delete('/:id', async (req, res) => {
     res.status(204).end();
   } catch (e) {
     if (client) await client.query('ROLLBACK').catch(() => {});
-    errorDb(res, e);
+    responderError(res, e);
   } finally {
     if (client) client.release();
   }

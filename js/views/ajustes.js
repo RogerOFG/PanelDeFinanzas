@@ -36,7 +36,7 @@ const AjustesView = {
             <label for="chk-auto" style="margin:0;">Actualizar automáticamente en línea</label>
           </div>
           <div class="form-row">
-            <label>1 USD equivale a (COP)</label>
+            <label for="tasa-cambio">1 USD equivale a (COP)</label>
             <input type="number" id="tasa-cambio" value="${config.tasaCambio}" step="1" ${config.tasaCambioAuto ? 'disabled' : ''}>
           </div>
           <p class="text-dim" style="font-size:12px;margin:0 0 10px;">
@@ -55,6 +55,16 @@ const AjustesView = {
           </div>
         </div>
         <div class="card">
+          <p class="card-title">Avisos de pagos</p>
+          <p class="text-dim" style="font-size:13px;margin:0 0 10px;">${
+            !('Notification' in window) ? 'Este navegador no admite notificaciones.'
+              : Notification.permission === 'granted' ? 'Activados en este dispositivo. Al abrir la app te avisa de los pagos próximos y atrasados, una vez al día.'
+              : Notification.permission === 'denied' ? 'Bloqueados en este dispositivo. Actívalos desde los permisos del sitio en tu navegador.'
+              : 'Recibe un aviso del sistema con los pagos próximos y atrasados cuando abras la app.'
+          }</p>
+          ${'Notification' in window && Notification.permission === 'default' ? '<button class="btn secondary" id="activar-avisos">Activar avisos</button>' : ''}
+        </div>
+        <div class="card">
           <p class="card-title">Datos</p>
           <p class="text-dim" style="font-size:13px;">Tus datos viven en una base de datos en la nube (no en este navegador), así que puedes entrar desde cualquier dispositivo con tu cuenta de Google.</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px;">
@@ -63,6 +73,9 @@ const AjustesView = {
         </div>
       </div>
     `;
+
+    const avisosBtn = container.querySelector('#activar-avisos');
+    if (avisosBtn) avisosBtn.onclick = () => App.activarAvisos().then(() => this.render());
 
     container.querySelector('#save-tasa').onclick = () => {
       const tasa = parseFloat(container.querySelector('#tasa-cambio').value) || config.tasaCambio;

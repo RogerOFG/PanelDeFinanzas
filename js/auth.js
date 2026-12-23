@@ -1,6 +1,6 @@
 // Autenticación con Google (Sign-In con Gmail) usando Google Identity Services.
-// No requiere backend: se valida el token de Google en el navegador y se
-// restringe el acceso a la(s) cuenta(s) de correo autorizadas.
+// El backend valida el token de Google y devuelve la sesión propia (JWT de 30 días);
+// ALLOWED_EMAILS aquí solo sirve para mostrar el error antes de llamarlo.
 //
 // CONFIGURACIÓN NECESARIA (hazlo antes de usar la app):
 // 1. Ve a https://console.cloud.google.com/apis/credentials
@@ -68,12 +68,15 @@ const Auth = {
     }
 
     if (!window.google || !window.google.accounts) {
-      document.getElementById('login-status').textContent = 'Cargando servicio de inicio de sesión de Google...';
+      this.intentosGoogle = (this.intentosGoogle || 0) + 1;
+      document.getElementById('login-status').textContent = this.intentosGoogle < 30
+        ? 'Cargando servicio de inicio de sesión de Google...'
+        : 'No se pudo cargar el inicio de sesión de Google. Revisa tu conexión o si un bloqueador de anuncios lo impide.';
       setTimeout(() => this.showLogin(), 300);
       return;
     }
 
-    document.getElementById('login-status').textContent = '';
+    document.getElementById('login-status').textContent = this.avisoLogin || '';
 
     google.accounts.id.initialize({
       client_id: AUTH_CONFIG.CLIENT_ID,
@@ -157,16 +160,29 @@ const Auth = {
   renderUserBadge() {
     const el = document.getElementById('user-badge');
     if (!el || !this.currentUser) return;
-    el.innerHTML = `
-      <img src="${escapeHtml(this.currentUser.picture || '')}" alt="" class="user-avatar" referrerpolicy="no-referrer">
-    `;
+    const inicial = (this.currentUser.name || this.currentUser.email || '?')[0].toUpperCase();
+    el.textContent = inicial;
+    if (this.currentUser.picture) {
+      el.innerHTML = `<img src="${escapeHtml(this.currentUser.picture)}" alt="" class="user-avatar" referrerpolicy="no-referrer">`;
+      el.firstElementChild.onerror = () => { el.textContent = inicial; };
+    }
     el.onclick = () => this.openAccountMenu();
+  },
+
+  // El servidor rechazó el token (venció o ya no es válido): vuelve al login en vez de dejar la app a medias.
+  sesionVencida() {
+    if (!this.currentUser) return;
+    localStorage.removeItem(AUTH_CONFIG.SESSION_KEY);
+    this.currentUser = null;
+    this.avisoLogin = 'Tu sesión venció. Vuelve a iniciar sesión.';
+    UI.closeModal();
+    this.showLogin();
   },
 
   openAccountMenu() {
     UI.openModal('Cuenta', `
       <div class="account-menu">
-        <img src="${escapeHtml(this.currentUser.picture || '')}" alt="" class="account-menu-avatar" referrerpolicy="no-referrer">
+        ${this.currentUser.picture ? `<img src="${escapeHtml(this.currentUser.picture)}" alt="" class="account-menu-avatar" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}
         <div class="account-menu-name">${escapeHtml(this.currentUser.name || '')}</div>
         <div class="account-menu-email">${escapeHtml(this.currentUser.email || '')}</div>
       </div>

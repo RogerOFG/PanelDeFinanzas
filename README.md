@@ -31,9 +31,13 @@ npm start
 ```
 
 Queda escuchando en `http://localhost:4000`. Al arrancar corre solo, una
-migración idempotente que crea las tablas/columnas nuevas que falten en la
+migración idempotente que agrega las tablas/columnas nuevas que falten en la
 base de datos (no hay un framework de migraciones aparte — ver
 `backend/db.js`).
+
+> **No crea la base desde cero.** Las tablas principales (`usuarios`,
+> `cuentas`, `transacciones`, `metas_ahorro`, `prestamos`, `deudas`, miembros y
+> sus pagos) deben existir antes; su esquema todavía no está en este repositorio.
 
 **2. Frontend** — desde la raíz del proyecto, en otra terminal:
 
@@ -147,6 +151,7 @@ js/
 backend/
   server.js           # arranque de Express + montaje de rutas
   db.js               # pool de Postgres + migraciones idempotentes al arrancar
+  util.js             # errores en rutas async, validación de montos y fecha de Colombia
   middleware/auth.js  # valida el JWT de sesión propio en cada request
   routes/
     auth.js           # intercambia el token de Google por la sesión propia (JWT 30 días)

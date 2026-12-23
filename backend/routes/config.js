@@ -1,6 +1,6 @@
-const express = require('express');
 const pool = require('../db');
-const router = express.Router();
+const { crearRouter, exigirMonto } = require('../util');
+const router = crearRouter();
 
 router.get('/', async (req, res) => {
   const { rows } = await pool.query(
@@ -16,7 +16,7 @@ router.get('/', async (req, res) => {
 });
 
 router.put('/', async (req, res) => {
-  const { tasaCambio } = req.body;
+  const tasaCambio = exigirMonto(req.body.tasaCambio, 'La tasa de cambio');
   await pool.query(
     `INSERT INTO config_usuario (usuario_id, tasa_cambio) VALUES ($1,$2)
      ON CONFLICT (usuario_id) DO UPDATE SET tasa_cambio = $2;`,

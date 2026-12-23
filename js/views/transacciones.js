@@ -21,6 +21,7 @@ function inicioSemanaISO() {
 }
 
 function grupoLabel(fechaISO, hoy, ayer, inicioSemana) {
+  if (fechaISO > hoy) return 'Próximos días';
   if (fechaISO === hoy) return 'Hoy';
   if (fechaISO === ayer) return 'Ayer';
   if (fechaISO >= inicioSemana) return 'Esta semana';
@@ -29,6 +30,7 @@ function grupoLabel(fechaISO, hoy, ayer, inicioSemana) {
 
 const TransaccionesView = {
   filtro: { cuentaId: '', tipo: '', categoria: '' },
+  limite: 100, // filas dibujadas; "Mostrar más" lo amplía
 
   renderSkeleton() {
     const container = document.getElementById('view-transacciones');
@@ -69,6 +71,9 @@ const TransaccionesView = {
       return;
     }
 
+    // Si la cuenta filtrada se eliminó, el filtro quedaría aplicado sin verse en pantalla.
+    if (!cuentas.some(c => String(c.id) === String(this.filtro.cuentaId))) this.filtro.cuentaId = '';
+
     const todas = Storage.get('transacciones');
     const categoriasDisponibles = [...new Set([...CATEGORIAS_GASTO, ...CATEGORIAS_INGRESO, ...todas.map(t => t.categoria).filter(Boolean)])].sort();
 
@@ -91,7 +96,7 @@ const TransaccionesView = {
 
     let rows = '';
     let grupoActual = null;
-    transacciones.forEach(t => {
+    transacciones.slice(0, this.limite).forEach(t => {
       const grupo = grupoLabel(t.fecha, hoy, ayer, inicioSemana);
       if (grupo !== grupoActual) {
         grupoActual = grupo;
@@ -101,8 +106,9 @@ const TransaccionesView = {
       const destino = t.cuentaDestinoId ? Storage.find('cuentas', t.cuentaDestinoId) : null;
       const signo = t.tipo === 'gasto' ? '-' : t.tipo === 'ingreso' ? '+' : '';
       const titulo = t.descripcion || (t.categoria ? capitalizar(t.categoria) : TIPO_MOVIMIENTO_LABELS[t.tipo]);
+      // Fecha y categoría primero: en el celular la línea se corta y la cuenta es lo menos urgente.
       const categoriaTag = t.categoria ? ` · <span class="tx-categoria">${escapeHtml(capitalizar(t.categoria))}</span>` : '';
-      const sub = `${escapeHtml(cuenta ? cuenta.nombre : '—')}${destino ? ` → ${escapeHtml(destino.nombre)}` : ''} · ${formatDate(t.fecha)}${categoriaTag}`;
+      const sub = `${formatDateCorta(t.fecha)}${categoriaTag} · ${escapeHtml(cuenta ? cuenta.nombre : 'Cuenta eliminada')}${destino ? ` → ${escapeHtml(destino.nombre)}` : ''}`;
       rows += `
         <div class="tx-item">
           <div class="tx-icon ${t.tipo}">${icons[t.tipo]}</div>
@@ -110,7 +116,7 @@ const TransaccionesView = {
             <div class="tx-title">${escapeHtml(titulo)}</div>
             <div class="tx-sub">${sub}</div>
           </div>
-          <div class="tx-amount ${t.tipo}" data-count="${t.monto}" data-count-currency="${cuenta?.moneda || 'COP'}" data-count-prefix="${signo}">${signo}${formatMoney(0, cuenta?.moneda)}</div>
+          <div class="tx-amount ${t.tipo}">${signo}${formatMoney(t.monto, cuenta?.moneda)}</div>
           <button class="btn icon small secondary tx-del" data-edit="${t.id}" aria-label="Editar">${ICON_EDIT}</button>
           <button class="btn icon small danger tx-del" data-del="${t.id}" aria-label="Eliminar">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4a2 2 0 012-2h4a2 2 0 012 2v2m3 0-1 14a2 2 0 01-2 2H7a2 2 0 01-2-2L4 6"/></svg>
@@ -120,7 +126,7 @@ const TransaccionesView = {
 
     container.innerHTML = `
       <div class="section-header">
-        <div class="text-dim">${transacciones.length} movimiento(s)</div>
+        <div class="text-dim">${plural(transacciones.length, 'movimiento', 'movimientos')}</div>
         <button class="btn" id="add-tx">+ Nueva transacción</button>
       </div>
       <div class="filters">
@@ -134,7 +140,10 @@ const TransaccionesView = {
         ${UI.selectHTML('filter-categoria', [{ value: '', label: 'Todas las categorías' }, ...categoriasDisponibles.map(c => ({ value: c, label: capitalizar(c) }))], this.filtro.categoria, { id: 'filter-categoria' })}
       </div>
       ${transacciones.length === 0 ? '<div class="empty-state card">No hay transacciones con este filtro.</div>' : `<div class="tx-list">${rows}</div>`}
+      ${transacciones.length > this.limite ? `<button class="btn secondary" id="mas-tx" style="width:100%;margin-top:12px;">Mostrar más (quedan ${FMT_ENTERO.format(transacciones.length - this.limite)})</button>` : ''}
     `;
+    const masBtn = container.querySelector('#mas-tx');
+    if (masBtn) masBtn.onclick = () => { this.limite += 200; this.render(); };
 
     UI.initSelects(container);
     container.querySelector('#filter-cuenta').onchange = (e) => { this.filtro.cuentaId = e.target.value; this.render(); };
@@ -151,8 +160,6 @@ const TransaccionesView = {
         });
       };
     });
-
-    animateCounters(container);
   },
 
   deleteTx(id) {
@@ -196,9 +203,26 @@ const TransaccionesView = {
   openForm(id, tipoDefault) {
     const tx = id ? Storage.find('transacciones', id) : null;
     const cuentas = Storage.get('cuentas');
+    if (!cuentas.length) {
+      App.navigate('cuentas');
+      UI.toast('Primero crea una cuenta para poder registrar movimientos', 'warn');
+      return;
+    }
     const cuentaOpts = cuentas.map(c => ({ value: c.id, label: accountLabel(c) }));
+    // Al editar un movimiento de una cuenta eliminada se conserva sin cuenta: elegir otra movería su saldo.
+    const eliminada = { value: '', label: '— (cuenta eliminada)' };
+    const origenOpts = tx && !tx.cuentaId ? [eliminada, ...cuentaOpts] : cuentaOpts;
+    const destinoOpts = tx?.tipo === 'transferencia' && !tx.cuentaDestinoId ? [eliminada, ...cuentaOpts] : cuentaOpts;
+    const origenInicial = tx ? (tx.cuentaId ?? '') : cuentaOpts[0].value;
+    const destinoInicial = tx?.tipo === 'transferencia' ? (tx.cuentaDestinoId ?? '') : cuentaOpts.find(c => String(c.value) !== String(origenInicial))?.value;
     const tipoInicial = tx?.tipo || tipoDefault || 'gasto';
-    const categoriasIniciales = (tipoInicial === 'ingreso' ? CATEGORIAS_INGRESO : CATEGORIAS_GASTO).map(c => ({ value: c, label: formatCategoria(c) }));
+    const opcionesCategoria = (tipo) => {
+      const lista = tipo === 'ingreso' ? CATEGORIAS_INGRESO : CATEGORIAS_GASTO;
+      // Las que asigna la app (tarjeta, préstamos, miembros...) no están en la lista: sin esto, guardar las cambiaba por la primera.
+      const propia = tx?.categoria && tx.tipo === tipo && !lista.includes(tx.categoria) ? [tx.categoria] : [];
+      return [...propia, ...lista].map(c => ({ value: c, label: formatCategoria(c) }));
+    };
+    const categoriasIniciales = opcionesCategoria(tipoInicial);
 
     UI.openModal(tx ? 'Editar transacción' : 'Nueva transacción', `
       <form id="tx-form">
@@ -212,11 +236,11 @@ const TransaccionesView = {
         </div>
         <div class="form-row">
           <label id="cuenta-label">Cuenta</label>
-          ${UI.selectHTML('cuentaId', cuentaOpts, tx?.cuentaId ?? cuentaOpts[0]?.value, { id: 'tx-cuenta' })}
+          ${UI.selectHTML('cuentaId', origenOpts, origenInicial, { id: 'tx-cuenta' })}
         </div>
         <div class="form-row" id="cuenta-destino-row" style="display:${tipoInicial === 'transferencia' ? '' : 'none'};">
           <label>Cuenta destino</label>
-          ${UI.selectHTML('cuentaDestinoId', cuentaOpts, tx?.cuentaDestinoId ?? cuentaOpts[0]?.value, { id: 'tx-cuenta-destino' })}
+          ${UI.selectHTML('cuentaDestinoId', destinoOpts, destinoInicial, { id: 'tx-cuenta-destino' })}
         </div>
         <div class="form-row">
           <label>Monto</label>
@@ -252,8 +276,7 @@ const TransaccionesView = {
           const tipo = tipoSelect.value;
           if (tipo === 'transferencia') { categoriaWrap.style.display = 'none'; return; }
           categoriaWrap.style.display = '';
-          const lista = tipo === 'gasto' ? CATEGORIAS_GASTO : CATEGORIAS_INGRESO;
-          const opciones = lista.map(c => ({ value: c, label: formatCategoria(c) }));
+          const opciones = opcionesCategoria(tipo);
           UI.setSelectOptions(categoriaSelectWrap, opciones, opciones[0]?.value);
         }
         function updateDestino() {
@@ -273,7 +296,7 @@ const TransaccionesView = {
           const destinoId = fd.get('cuentaDestinoId');
 
           if (tipo === 'transferencia' && destinoId === cuentaId) {
-            UI.toast('La cuenta destino debe ser distinta', 'danger');
+            UI.formError(e.target, 'La cuenta destino debe ser distinta de la de origen');
             return;
           }
 
@@ -292,26 +315,16 @@ const TransaccionesView = {
           }
 
           const destino = tipo === 'transferencia' ? Storage.find('cuentas', destinoId) : null;
-          if (tipo === 'transferencia') {
-            cuenta.saldo -= monto;
-            destino.saldo += monto;
-          } else if (tipo === 'ingreso') {
-            cuenta.saldo += monto;
-          } else {
-            cuenta.saldo -= monto;
-          }
+          const mover = (signo) => {
+            if (cuenta) cuenta.saldo += signo * (tipo === 'ingreso' ? monto : -monto);
+            if (destino) destino.saldo += signo * monto;
+          };
+          mover(1);
 
           // Si el servidor rechaza el guardado, revierte el efecto optimista sobre
           // los saldos para que la UI no quede mostrando un cambio que no se guardó.
           const revertirSaldos = () => {
-            if (tipo === 'transferencia') {
-              cuenta.saldo += monto;
-              destino.saldo -= monto;
-            } else if (tipo === 'ingreso') {
-              cuenta.saldo -= monto;
-            } else {
-              cuenta.saldo += monto;
-            }
+            mover(-1);
             if (tx) {
               const oldCuenta = Storage.find('cuentas', tx.cuentaId);
               if (oldCuenta) {
@@ -330,8 +343,8 @@ const TransaccionesView = {
           };
 
           const data = {
-            cuentaId,
-            cuentaDestinoId: tipo === 'transferencia' ? destinoId : null,
+            cuentaId: cuentaId || null,
+            cuentaDestinoId: tipo === 'transferencia' ? (destinoId || null) : null,
             tipo,
             monto,
             categoria: tipo === 'transferencia' ? null : fd.get('categoria'),
@@ -341,10 +354,7 @@ const TransaccionesView = {
 
           if (tx) Storage.update('transacciones', tx.id, data, revertirSaldos, () => {
             // La transacción puede estar enlazada a un pago de deuda/miembro/préstamo.
-            Storage.initFromServer().then(() => {
-              if (typeof DeudasView !== 'undefined') DeudasView.render();
-              if (typeof PrestamosView !== 'undefined') PrestamosView.render();
-            });
+            Storage.initFromServer().then(() => App.renderCurrentView());
           });
           else Storage.insert('transacciones', data, revertirSaldos);
 

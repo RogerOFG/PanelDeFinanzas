@@ -1,6 +1,6 @@
-const express = require('express');
 const pool = require('../db');
-const router = express.Router();
+const { crearRouter, responderError, exigirMonto, hoyBogota } = require('../util');
+const router = crearRouter();
 
 const SELECT_FIELDS = `id, nombre, tipo, categoria, moneda, monto, monto_total AS "montoTotal",
   monto_pagado AS "montoPagado", tipo_pago AS "tipoPago", dia_pago AS "diaPago",
@@ -8,28 +8,29 @@ const SELECT_FIELDS = `id, nombre, tipo, categoria, moneda, monto, monto_total A
 
 router.get('/', async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT ${SELECT_FIELDS} FROM deudas WHERE usuario_id = $1 ORDER BY dia_pago ASC;`,
+    `SELECT ${SELECT_FIELDS},
+       COALESCE((SELECT json_agg(json_build_object('monto', p.monto, 'fecha', p.fecha::date::text) ORDER BY p.fecha)
+         FROM deuda_pagos p WHERE p.deuda_id = deudas.id), '[]') AS "historialPagos"
+     FROM deudas WHERE usuario_id = $1 ORDER BY dia_pago ASC;`,
     [req.usuario.id]
   );
-  const withPagos = await Promise.all(rows.map(async (d) => {
-    const pagos = await pool.query(`SELECT monto, fecha FROM deuda_pagos WHERE deuda_id=$1 ORDER BY fecha ASC;`, [d.id]);
-    return { ...d, historialPagos: pagos.rows };
-  }));
-  res.json(withPagos);
+  res.json(rows);
 });
 
 router.post('/', async (req, res) => {
   const { nombre, tipo, categoria, moneda, monto, montoTotal, tipoPago, diaPago, recordatorioDias, activa, notas } = req.body;
+  exigirMonto(monto, 'El monto mensual');
   const { rows } = await pool.query(
-    `INSERT INTO deudas (usuario_id, nombre, tipo, categoria, moneda, monto, monto_total, tipo_pago, dia_pago, recordatorio_dias, activa, notas)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${SELECT_FIELDS};`,
-    [req.usuario.id, nombre, tipo, categoria || null, moneda, monto, montoTotal || null, tipoPago || 'fijo', diaPago, recordatorioDias ?? 3, activa !== false, notas || null]
+    `INSERT INTO deudas (usuario_id, nombre, tipo, categoria, moneda, monto, monto_total, tipo_pago, dia_pago, recordatorio_dias, activa, notas, creado_en)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING ${SELECT_FIELDS};`,
+    [req.usuario.id, nombre, tipo, categoria || null, moneda, monto, montoTotal || null, tipoPago || 'fijo', diaPago, recordatorioDias ?? 3, activa !== false, notas || null, hoyBogota()]
   );
   res.status(201).json({ ...rows[0], historialPagos: [] });
 });
 
 router.put('/:id', async (req, res) => {
   const { nombre, tipo, categoria, moneda, monto, montoTotal, montoPagado, tipoPago, diaPago, recordatorioDias, activa, notas } = req.body;
+  exigirMonto(monto, 'El monto mensual');
   const { rows } = await pool.query(
     `UPDATE deudas SET nombre=$1, tipo=$2, categoria=$3, moneda=$4, monto=$5, monto_total=$6, monto_pagado=$7,
        tipo_pago=$8, dia_pago=$9, recordatorio_dias=$10, activa=$11, notas=$12
@@ -50,20 +51,22 @@ router.post('/:id/pago', async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    exigirMonto(monto);
 
     const deuda = await client.query(`SELECT * FROM deudas WHERE id=$1 AND usuario_id=$2;`, [req.params.id, req.usuario.id]);
     if (!deuda.rows[0]) throw new Error('Deuda no encontrada');
+    const concepto = deuda.rows[0].tipo === 'deuda' ? 'Pago de deuda' : 'Pago de suscripción';
 
     let transaccionId = null;
     if (!soloRegistro) {
-      const cuenta = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaId, req.usuario.id]);
+      const cuenta = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaId || null, req.usuario.id]);
       if (!cuenta.rows[0]) throw new Error('Cuenta no encontrada');
 
       const tx = await client.query(
         `INSERT INTO transacciones (usuario_id, cuenta_id, tipo, monto, categoria, descripcion, fecha)
          VALUES ($1,$2,'gasto',$3,'servicios',$4, COALESCE($5, CURRENT_DATE))
          RETURNING id;`,
-        [req.usuario.id, cuentaId, monto, `Pago de suscripción — ${deuda.rows[0].nombre}`, fecha || null]
+        [req.usuario.id, cuentaId, monto, `${concepto} — ${deuda.rows[0].nombre}`, fecha || null]
       );
       transaccionId = tx.rows[0].id;
       await client.query(`UPDATE cuentas SET saldo = saldo - $1 WHERE id=$2;`, [monto, cuentaId]);
@@ -84,7 +87,7 @@ router.post('/:id/pago', async (req, res) => {
     res.status(201).json(rows[0]);
   } catch (e) {
     await client.query('ROLLBACK');
-    res.status(400).json({ error: e.message });
+    responderError(res, e);
   } finally {
     client.release();
   }
@@ -109,7 +112,7 @@ router.delete('/:id', async (req, res) => {
     res.status(204).end();
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
-    res.status(500).json({ error: e.message });
+    responderError(res, e);
   } finally {
     client.release();
   }

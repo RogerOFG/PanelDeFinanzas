@@ -57,18 +57,18 @@ const MetasView = {
           </div>
           <div class="progress-bar"><div style="width:${pct}%;"></div></div>
           <div class="stat-sub">${formatMoney(m.montoActual, m.moneda)} / ${formatMoney(m.montoObjetivo, m.moneda)} (${pct}%)</div>
-          ${dias !== null ? `<div class="stat-sub">${dias >= 0 ? `⏰ ${dias} días restantes` : `⚠️ Venció hace ${Math.abs(dias)} días`}</div>` : ''}
+          ${dias !== null && !m.completada ? `<div class="stat-sub">${dias > 0 ? `⏰ ${dias === 1 ? 'Queda' : 'Quedan'} ${plural(dias, 'día', 'días')}` : dias === 0 ? '⏰ Vence hoy' : `⚠️ Venció hace ${plural(-dias, 'día', 'días')}`}</div>` : ''}
           ${pct >= 100 ? '<div class="pill pos" style="margin-top:8px;">🎉 Completada</div>' : ''}
         </div>`;
     };
 
     container.innerHTML = `
       <div class="section-header">
-        <div class="text-dim">${activas.length} meta(s) activa(s)</div>
+        <div class="text-dim">${plural(activas.length, 'meta activa', 'metas activas')}</div>
         <button class="btn" id="add-meta">+ Nueva meta</button>
       </div>
       <div class="grid cols-1">${activas.map(cardHtml).join('') || '<div class="text-dim">Sin metas activas</div>'}</div>
-      ${completadas.length ? `<h3 style="margin-top:28px;">Completadas</h3><div class="grid cols-1">${completadas.map(cardHtml).join('')}</div>` : ''}
+      ${completadas.length ? `<div class="section-header" style="margin-top:28px;"><span class="section-title">Completadas</span></div><div class="grid cols-1">${completadas.map(cardHtml).join('')}</div>` : ''}
     `;
 
     container.querySelector('#add-meta').onclick = () => this.openForm();

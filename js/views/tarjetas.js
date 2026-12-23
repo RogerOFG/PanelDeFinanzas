@@ -109,6 +109,18 @@ const TarjetasView = {
     return Math.round(cuotaManejo + cuotas);
   },
 
+  conSaldo(tarjeta) {
+    return (tarjeta.compras || []).filter(c => c.cuotasPagadas < c.cuotas);
+  },
+
+  // Estimado del siguiente extracto cuando el actual ya se pagó: cuenta también las compras hechas después del corte.
+  proximoExtracto(tarjeta) {
+    const modo = tarjeta.cuotaManejoModo || 'siempre';
+    const { actual } = this.cortes(tarjeta.diaCorte);
+    const cobra = modo === 'siempre' || (modo === 'solo_si_usa' && (tarjeta.compras || []).some(c => c.fecha > actual));
+    return Math.round((cobra ? parseFloat(tarjeta.cuotaManejo) || 0 : 0) + this.conSaldo(tarjeta).reduce((s, c) => s + this.valorCuota(c), 0));
+  },
+
   renderLista() {
     const container = document.getElementById('view-tarjetas');
     const tarjetas = Storage.get('tarjetas').slice().sort((a, b) => (a.diaCorte || 31) - (b.diaCorte || 31));
@@ -123,15 +135,17 @@ const TarjetasView = {
       return;
     }
 
-    const totalMensual = tarjetas.filter(t => t.activa).reduce((sum, t) => sum + this.totalPorPagar(t), 0);
+    const totalMensual = tarjetas.filter(t => t.activa && !this.pagadoEsteCiclo(t))
+      .reduce((sum, t) => sum + toBaseCurrency(this.totalPorPagar(t), t.moneda), 0);
 
     const fila = (t) => {
       const prox = this.proximoCorte(t.diaCorte);
       const dias = daysUntil(prox);
       const pagado = this.pagadoEsteCiclo(t);
-      const total = this.totalPorPagar(t);
+      const total = pagado ? this.proximoExtracto(t) : this.totalPorPagar(t);
       const estado = !t.activa ? { label: 'Inactiva', cls: 'tipo' }
         : pagado ? { label: 'Pagado', cls: 'pos' }
+        : total > 0 ? { label: 'Por pagar', cls: 'warn' }
         : dias !== null && dias <= 3 ? { label: 'Corte próximo', cls: 'warn' }
         : { label: 'Al día', cls: 'tipo' };
       return `
@@ -141,7 +155,7 @@ const TarjetasView = {
             <div class="debt-item-body">
               <div class="debt-item-name">${escapeHtml(t.nombre)}</div>
               <div class="debt-item-sub">Corte: día ${t.diaCorte} de cada mes</div>
-              <div class="debt-item-sub">${this.comprasPendientes(t).length} compra(s) con saldo pendiente</div>
+              <div class="debt-item-sub">${plural(this.conSaldo(t).length, 'compra', 'compras')} con saldo${pagado ? ' · próximo extracto' : ''}</div>
             </div>
             <div class="debt-item-right">
               <div class="debt-item-amount">${formatMoney(total, t.moneda)}</div>
@@ -155,9 +169,9 @@ const TarjetasView = {
     container.innerHTML = `
       <div class="hero-card-debt">
         <div class="hero-card-left">
-          <div class="hero-label">Total por pagar este mes</div>
+          <div class="hero-label">Total por pagar este corte</div>
           <div class="hero-value" data-count="${totalMensual}" data-count-currency="COP">${formatMoney(0, 'COP')}</div>
-          <div class="hero-sub">${tarjetas.filter(t => t.activa).length} tarjeta(s) activa(s)</div>
+          <div class="hero-sub">${plural(tarjetas.filter(t => t.activa).length, 'tarjeta activa', 'tarjetas activas')}</div>
         </div>
         <div class="hero-icon-badge">
           ${ICON_CARD}
@@ -183,32 +197,31 @@ const TarjetasView = {
   renderDetalle(id) {
     const t = Storage.find('tarjetas', id);
     const container = document.getElementById('view-tarjetas');
-    const total = this.totalPorPagar(t);
     const prox = this.proximoCorte(t.diaCorte);
     const dias = daysUntil(prox);
     const pagado = this.pagadoEsteCiclo(t);
+    const total = pagado ? this.proximoExtracto(t) : this.totalPorPagar(t);
 
     const filaCompra = (c) => {
       const porCuota = Math.round(c.montoTotal / c.cuotas);
       const completa = c.cuotasPagadas >= c.cuotas;
       const proximo = !completa && !this.enExtractoActual(t, c);
       return `
-        <div class="detail-row">
-          <div class="detail-row-label">
-            ${ICON_NOTE}
+        <div class="compra">
+          <div class="compra-datos">
             <div>
               <div>${escapeHtml(c.descripcion)}${c.tieneIntereses ? ' <span class="pill warn">Con intereses</span>' : ''}${proximo ? ' <span class="pill tipo">Próximo extracto</span>' : ''}</div>
               <div class="text-dim" style="font-size:11px;margin-top:2px;">${formatDate(c.fecha)} · ${formatMoney(porCuota, t.moneda)}/cuota</div>
             </div>
-          </div>
-          <div style="text-align:right;">
-            <div class="detail-row-value">${formatMoney(c.montoTotal, t.moneda)}</div>
-            <span class="pill ${completa ? 'pos' : 'tipo'}" style="margin-top:4px;display:inline-block;">${c.cuotasPagadas}/${c.cuotas} cuotas</span>
-            <div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap;justify-content:flex-end;">
-              <button class="btn secondary small" data-editar-compra="${c.id}">${ICON_EDIT}</button>
-              <button class="btn secondary small" data-devolucion="${c.id}">Devolución</button>
-              <button class="btn secondary small" data-borrar-compra="${c.id}">${ICON_TRASH}</button>
+            <div style="text-align:right;flex-shrink:0;">
+              <div class="detail-row-value">${formatMoney(c.montoTotal, t.moneda)}</div>
+              <span class="pill ${completa ? 'pos' : 'tipo'}" style="margin-top:4px;">${c.cuotasPagadas}/${c.cuotas} cuotas</span>
             </div>
+          </div>
+          <div class="compra-acciones">
+            <button class="btn secondary small" data-devolucion="${c.id}">Devolución</button>
+            <button class="btn secondary small" data-editar-compra="${c.id}">${ICON_EDIT}</button>
+            <button class="btn secondary small" data-borrar-compra="${c.id}">${ICON_TRASH}</button>
           </div>
         </div>`;
     };
@@ -224,14 +237,14 @@ const TarjetasView = {
         <div class="detail-header-icon" style="background:color-mix(in srgb, var(--accent-2) 16%, transparent);color:var(--accent-2);">${ICON_CARD}</div>
         <div style="flex:1;">
           <div class="detail-header-name">${escapeHtml(t.nombre)}</div>
-          <div class="detail-header-price">${formatMoney(total, t.moneda)} <span class="text-dim" style="font-size:12px;font-weight:400;">${pagado ? 'próxima cuota mensual' : 'por pagar este corte'}</span></div>
-          <span class="pill ${pagado ? 'pos' : (dias !== null && dias <= 3 ? 'warn' : 'tipo')}">${pagado ? 'Pagado' : dias === 0 ? 'Corte hoy' : `Corte en ${dias} día(s)`}</span>
+          <div class="detail-header-price">${formatMoney(total, t.moneda)} <span class="text-dim" style="font-size:12px;font-weight:400;">${pagado ? 'próximo extracto (estimado)' : 'por pagar este corte'}</span></div>
+          <span class="pill ${pagado ? 'pos' : (total > 0 ? 'warn' : 'tipo')}">${pagado ? 'Pagado' : total > 0 ? `Extracto del ${formatDateCorta(this.cicloInicio(t.diaCorte))}` : `Corte en ${plural(dias, 'día', 'días')}`}</span>
         </div>
       </div>
 
       <div class="card" style="margin-bottom:18px;">
         <div class="detail-row"><div class="detail-row-label">${ICON_CALENDAR}Día de corte</div><div class="detail-row-value">${t.diaCorte} de cada mes</div></div>
-        ${t.cupo ? `<div class="detail-row"><div class="detail-row-label">${ICON_STATUS}Cupo mensual</div><div class="detail-row-value">${formatMoney(t.cupo, t.moneda)}</div></div>` : ''}
+        ${t.cupo ? `<div class="detail-row"><div class="detail-row-label">${ICON_STATUS}Cupo total</div><div class="detail-row-value">${formatMoney(t.cupo, t.moneda)}</div></div>` : ''}
         <div class="detail-row"><div class="detail-row-label">${ICON_CLOCK}Cuota de manejo</div><div class="detail-row-value">${t.cuotaManejo ? `${formatMoney(t.cuotaManejo, t.moneda)} · ${CUOTA_MANEJO_MODOS[t.cuotaManejoModo || 'siempre']}` : 'No tiene'}</div></div>
         ${t.notas ? `<div class="detail-row"><div class="detail-row-label">${ICON_NOTE}Notas</div><div class="detail-row-value">${escapeHtml(t.notas)}</div></div>` : ''}
       </div>
@@ -299,7 +312,7 @@ const TarjetasView = {
           <input type="number" name="diaCorte" min="1" max="31" required value="${tarjeta?.diaCorte ?? ''}">
         </div>
         <div class="form-row">
-          <label>Cupo mensual (opcional)</label>
+          <label>Cupo total (opcional)</label>
           ${UI.moneyInputHTML('cupo', tarjeta?.cupo ?? '', {})}
         </div>
         <div class="form-row">
@@ -419,16 +432,12 @@ const TarjetasView = {
             tieneIntereses: fd.get('tieneIntereses') === 'on',
             fecha: fd.get('fecha') || todayISO()
           };
-          if (!(compra.montoTotal > 0) || !(compra.cuotas >= 1)) {
-            UI.toast('El monto debe ser mayor a 0 y las cuotas al menos 1', 'danger');
-            return;
-          }
           Storage.agregarCompraTarjeta(tarjeta.id, compra).then((creada) => {
             tarjeta.compras = [creada, ...(tarjeta.compras || [])];
             UI.closeModal();
             this.render();
             UI.toast('Compra registrada');
-          }).catch(err => UI.toast('No se pudo registrar la compra: ' + err.message, 'danger'));
+          }).catch(err => UI.formError(e.target, 'No se pudo registrar la compra: ' + err.message));
         };
       }
     });
@@ -462,7 +471,7 @@ const TarjetasView = {
           </div>
           <div>
             <label>Cuotas pagadas</label>
-            <input type="number" name="cuotasPagadas" min="0" max="${compra.cuotas}" step="1" value="${compra.cuotasPagadas}" required>
+            <input type="number" name="cuotasPagadas" min="0" step="1" value="${compra.cuotasPagadas}" required>
           </div>
         </div>
         <div class="form-row checkbox-row">
@@ -494,8 +503,8 @@ const TarjetasView = {
             tieneIntereses: fd.get('tieneIntereses') === 'on',
             fecha: fd.get('fecha') || null
           };
-          if (!(data.montoTotal > 0) || !(data.cuotas >= 1) || !(data.cuotasPagadas >= 0) || data.cuotasPagadas > data.cuotas) {
-            UI.toast('Revisa los datos: monto > 0, cuotas ≥ 1 y cuotas pagadas entre 0 y el total', 'danger');
+          if (data.cuotasPagadas > data.cuotas) {
+            UI.formError(e.target, 'Las cuotas pagadas no pueden superar las cuotas totales');
             return;
           }
           Storage.editarCompraTarjeta(compra.id, data).then((updated) => {
@@ -504,7 +513,7 @@ const TarjetasView = {
             UI.closeModal();
             this.render();
             UI.toast('Compra actualizada');
-          }).catch(err => UI.toast('No se pudo actualizar: ' + err.message, 'danger'));
+          }).catch(err => UI.formError(e.target, 'No se pudo actualizar: ' + err.message));
         };
       }
     });
@@ -550,8 +559,8 @@ const TarjetasView = {
           const monto = parseFloat(fd.get('monto'));
           const cuentaId = fd.get('cuentaId');
           const fecha = fd.get('fecha') || todayISO();
-          if (!(monto > 0) || monto > compra.montoTotal) {
-            UI.toast(`El monto debe ser mayor a 0 y no superar ${formatMoney(compra.montoTotal, tarjeta.moneda)}`, 'danger');
+          if (monto > compra.montoTotal) {
+            UI.formError(e.target, `El monto no puede superar ${formatMoney(compra.montoTotal, tarjeta.moneda)}`);
             return;
           }
 
@@ -564,7 +573,7 @@ const TarjetasView = {
               TransaccionesView.render();
               if (typeof DashboardView !== 'undefined') DashboardView.render();
             });
-          }).catch(err => UI.toast('No se pudo procesar la devolución: ' + err.message, 'danger'));
+          }).catch(err => UI.formError(e.target, 'No se pudo procesar la devolución: ' + err.message));
         };
       }
     });
@@ -584,7 +593,7 @@ const TarjetasView = {
         </div>
         <div class="form-row">
           <label>Fecha</label>
-          <input type="date" name="fecha" value="${todayISO()}">
+          <input type="date" name="fecha" value="${todayISO()}" min="${this.cicloInicio(tarjeta.diaCorte)}">
         </div>
         <div class="modal-actions">
           <button type="button" class="btn secondary" id="cancel-btn">Cancelar</button>
@@ -603,16 +612,10 @@ const TarjetasView = {
           const fecha = fd.get('fecha') || todayISO();
 
           Storage.pagoTarjeta(tarjeta.id, { cuentaId, fecha }).then(() => {
-            Storage.initFromServer().then(() => {
-              TransaccionesView.render();
-              if (typeof DashboardView !== 'undefined') DashboardView.render();
-              CuentasView.render();
-              this.render();
-            });
-          }).catch(err => UI.toast('No se pudo registrar el pago: ' + err.message, 'danger'));
-
-          UI.closeModal();
-          UI.toast(`Pago de "${tarjeta.nombre}" registrado`);
+            UI.closeModal();
+            UI.toast(`Pago de "${tarjeta.nombre}" registrado`);
+            Storage.initFromServer().then(() => this.render());
+          }).catch(err => UI.formError(e.target, 'No se pudo registrar el pago: ' + err.message));
         };
       }
     });

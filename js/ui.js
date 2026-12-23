@@ -3,32 +3,102 @@
 const UI = {
   openModal(titleHtml, bodyHtml, { onMount } = {}) {
     const root = document.getElementById('modal-root');
+    if (!root.firstElementChild) UI._focoPrevio = document.activeElement;
     root.innerHTML = `
       <div class="modal-backdrop" id="modal-backdrop">
-        <div class="modal">
-          <h2>${titleHtml}</h2>
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-titulo" tabindex="-1">
+          <h2 id="modal-titulo">${titleHtml}</h2>
           ${bodyHtml}
         </div>
       </div>
     `;
-    document.getElementById('modal-backdrop').addEventListener('click', (e) => {
-      if (e.target.id === 'modal-backdrop') UI.closeModal();
-    });
+    // Cierra solo si el toque empieza y termina en el fondo: arrastrar una selección
+    // de texto hacia afuera no debe descartar el formulario.
+    const backdrop = document.getElementById('modal-backdrop');
+    let desdeFondo = false;
+    backdrop.addEventListener('pointerdown', (e) => { desdeFondo = e.target === backdrop; });
+    backdrop.addEventListener('click', (e) => { if (desdeFondo && e.target === backdrop) UI.closeModal(); });
+    document.body.classList.add('con-modal');
+    UI._etiquetar(root);
+    UI._escucharEscape();
     if (onMount) onMount(root);
+    root.querySelector('.modal').focus({ preventScroll: true });
   },
 
   closeModal() {
     document.getElementById('modal-root').innerHTML = '';
+    document.body.classList.remove('con-modal');
+    if (UI._focoPrevio?.isConnected) UI._focoPrevio.focus({ preventScroll: true });
+    UI._focoPrevio = null;
+  },
+
+  _escucharEscape() {
+    if (UI._escapeListo) return;
+    UI._escapeListo = true;
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('.custom-select.open')) UI._closeAllSelects();
+      else if (document.querySelector('.modal')) UI.closeModal();
+    });
+  },
+
+  // Asocia cada <label> sin `for` con el campo de su fila (lectores de pantalla y toque sobre el texto).
+  _etiquetar(root) {
+    root.querySelectorAll('label:not([for])').forEach(label => {
+      const campo = label.parentElement.querySelector('input:not([type=hidden]), textarea, .custom-select-trigger');
+      if (!campo) return;
+      const n = UI._uid = (UI._uid || 0) + 1;
+      if (campo.matches('.custom-select-trigger')) {
+        const valor = campo.querySelector('.custom-select-label');
+        label.id = label.id || `etiqueta-${n}`;
+        valor.id = `valor-${n}`;
+        campo.setAttribute('aria-labelledby', `${label.id} ${valor.id}`);
+      } else {
+        campo.id = campo.id || `campo-${n}`;
+        label.htmlFor = campo.id;
+      }
+    });
   },
 
   // Bloquea envíos duplicados de un formulario: deshabilita el botón submit
   // en la primera llamada y devuelve false en cualquier llamada repetida
   // (doble clic, doble Enter) mientras el botón siga deshabilitado.
+  // También rechaza montos obligatorios en 0, que el `required` del navegador deja pasar.
   guardSubmit(e) {
     const btn = e.target.querySelector('[type=submit]');
     if (btn && btn.disabled) return false;
+    const vacio = [...e.target.querySelectorAll('.money-display[required]')]
+      .find(d => !(parseFloat(d.closest('.money-input').querySelector('input[type=hidden]').value) > 0));
+    if (vacio) {
+      UI.formError(e.target, 'Escribe un monto mayor a 0');
+      vacio.focus();
+      return false;
+    }
     if (btn) btn.disabled = true;
     return true;
+  },
+
+  // Error dentro del formulario (un toast quedaría tapado por el modal); reactiva el botón para reintentar.
+  formError(form, mensaje) {
+    let el = form.querySelector('.form-error');
+    if (!el) {
+      el = document.createElement('p');
+      el.className = 'form-error';
+      el.setAttribute('role', 'alert');
+      form.querySelector('.modal-actions').before(el);
+    }
+    el.textContent = mensaje;
+    const btn = form.querySelector('[type=submit]');
+    if (btn) btn.disabled = false;
+    el.scrollIntoView({ block: 'nearest' });
+  },
+
+  // Sin cuentas creadas solo se puede llevar el registro: marca y fija "Ya está reflejado en mi saldo".
+  fijarSoloRegistro(chk, filaCuenta) {
+    if (Storage.get('cuentas').length) return;
+    chk.checked = true;
+    chk.disabled = true;
+    filaCuenta.style.display = 'none';
   },
 
   toast(message, type = 'info') {
@@ -97,8 +167,8 @@ const UI = {
       onMount: (root) => {
         root.querySelector('#cancel-btn').onclick = () => UI.closeModal();
         root.querySelector('#confirm-btn').onclick = () => {
+          UI.closeModal(); // antes de onConfirm, que puede abrir otro modal
           onConfirm();
-          UI.closeModal();
         };
       }
     });
@@ -113,7 +183,7 @@ const UI = {
     return `
       <div class="custom-select" data-name="${escapeHtml(name)}">
         <input type="hidden" name="${escapeHtml(name)}" ${id ? `id="${escapeHtml(id)}"` : ''} value="${escapeHtml(current.value)}">
-        <button type="button" class="custom-select-trigger">
+        <button type="button" class="custom-select-trigger" aria-haspopup="listbox" aria-expanded="false">
           <span class="custom-select-label">${escapeHtml(current.label)}</span>
           <svg class="custom-select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
         </button>
@@ -148,7 +218,16 @@ const UI = {
         if (!wasOpen) {
           UI._positionSelectMenu(wrap);
           wrap.classList.add('open');
+          trigger.setAttribute('aria-expanded', 'true');
         }
+      };
+      // Flechas arriba/abajo cambian la opción, como en un <select> nativo.
+      trigger.onkeydown = (e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        const ops = [...wrap.querySelectorAll('.custom-select-option')];
+        const i = ops.findIndex(o => o.classList.contains('selected')) + (e.key === 'ArrowDown' ? 1 : -1);
+        ops[Math.max(0, Math.min(ops.length - 1, i))]?.click();
       };
       UI._wireSelectOptions(wrap);
     });
@@ -178,7 +257,10 @@ const UI = {
   },
 
   _closeAllSelects() {
-    document.querySelectorAll('.custom-select.open').forEach(w => w.classList.remove('open'));
+    document.querySelectorAll('.custom-select.open').forEach(w => {
+      w.classList.remove('open');
+      w.querySelector('.custom-select-trigger').setAttribute('aria-expanded', 'false');
+    });
   },
 
   _wireSelectOptions(wrap) {
@@ -220,13 +302,13 @@ const UI = {
       <div class="money-input">
         <div class="money-input-field">
           <span class="money-input-symbol">$</span>
-          <input type="text" inputmode="decimal" class="money-display" placeholder="${opts.placeholder || '0'}" value="${escapeHtml(display)}" ${opts.required ? 'required' : ''}>
+          <input type="text" inputmode="decimal" class="money-display" ${opts.etiqueta ? `aria-label="${escapeHtml(opts.etiqueta)}"` : ''} placeholder="${opts.placeholder || '0'}" value="${escapeHtml(display)}" ${opts.required ? 'required' : ''}>
         </div>
         <input type="hidden" name="${escapeHtml(name)}" ${opts.id ? `id="${escapeHtml(opts.id)}"` : ''} value="${value ?? ''}">
-        <div class="money-chips">
+        ${chips.length ? `<div class="money-chips">
           ${chips.map(c => `<button type="button" class="money-chip" data-add="${c}">+${chipLabel(c)}</button>`).join('')}
-          <button type="button" class="money-chip money-chip-clear" data-clear title="Vaciar">0</button>
-        </div>
+          <button type="button" class="money-chip money-chip-clear" data-clear>Borrar</button>
+        </div>` : ''}
       </div>`;
   },
 
@@ -238,7 +320,12 @@ const UI = {
 
       display.addEventListener('input', () => {
         const { display: formatted, numeric } = parseMoneyTyped(display.value);
+        // Los puntos de miles se recolocan: el cursor se mantiene tras el mismo dígito.
+        let faltan = display.value.slice(0, display.selectionStart).replace(/[^\d,]/g, '').length;
         display.value = formatted;
+        let pos = 0;
+        while (pos < formatted.length && faltan > 0) if (/[\d,]/.test(formatted[pos++])) faltan--;
+        display.setSelectionRange(pos, pos);
         hidden.value = numeric || '';
         hidden.dispatchEvent(new Event('change', { bubbles: true }));
       });

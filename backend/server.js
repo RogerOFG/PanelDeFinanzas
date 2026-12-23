@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const { requireAuth } = require('./middleware/auth');
+const { responderError } = require('./util');
 const db = require('./db');
 
 const app = express();
@@ -22,6 +23,8 @@ app.use('/api/deudas', requireAuth, require('./routes/deudas'));
 app.use('/api/config', requireAuth, require('./routes/config'));
 app.use('/api/miembros', requireAuth, require('./routes/miembros'));
 app.use('/api/tarjetas', requireAuth, require('./routes/tarjetas'));
+
+app.use((e, req, res, next) => responderError(res, e));
 
 const PORT = process.env.PORT || 4000;
 db.migrate()

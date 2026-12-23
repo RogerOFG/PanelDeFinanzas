@@ -39,6 +39,7 @@ const PrestamosView = {
       const pendiente = Math.max(0, p.monto - p.montoPagado);
       const pct = p.monto > 0 ? Math.min(100, Math.round((p.montoPagado / p.monto) * 100)) : 0;
       const esDado = p.tipo === 'dado';
+      const atraso = p.fechaLimite && !p.completado ? -daysUntil(p.fechaLimite) : 0;
       return `
         <div class="card">
           <div class="section-header" style="margin-bottom:6px;">
@@ -55,7 +56,7 @@ const PrestamosView = {
           <div class="progress-bar"><div style="width:${pct}%;"></div></div>
           <div class="stat-sub">Pagado: ${formatMoney(p.montoPagado, p.moneda)} / ${formatMoney(p.monto, p.moneda)}</div>
           <div class="stat-sub">Pendiente: <strong>${formatMoney(pendiente, p.moneda)}</strong></div>
-          ${p.fechaLimite ? `<div class="stat-sub">Vence: ${formatDate(p.fechaLimite)}</div>` : ''}
+          ${p.fechaLimite ? `<div class="stat-sub">${atraso > 0 ? `<span class="pill neg">Venció hace ${plural(atraso, 'día', 'días')}</span>` : 'Vence:'} ${formatDate(p.fechaLimite)}</div>` : ''}
           ${p.notas ? `<div class="stat-sub stat-sub--desc">${escapeHtml(p.notas)}</div>` : ''}
           ${p.completado ? `<div class="pill pos" style="margin-top:8px;">${ICON_CHECK} Pagado por completo</div>` : ''}
         </div>`;
@@ -63,7 +64,7 @@ const PrestamosView = {
 
     container.innerHTML = `
       <div class="section-header">
-        <div class="text-dim">${prestamos.length} préstamo(s)</div>
+        <div class="text-dim">${plural(prestamos.length, 'préstamo', 'préstamos')}</div>
         <button class="btn" id="add-prestamo">+ Nuevo préstamo</button>
       </div>
       <div class="filters">
@@ -188,6 +189,7 @@ const PrestamosView = {
           soloRegistroChk.addEventListener('change', () => {
             cuentaRow.style.display = soloRegistroChk.checked ? 'none' : '';
           });
+          UI.fijarSoloRegistro(soloRegistroChk, cuentaRow);
         }
 
         root.querySelector('#cancel-btn').onclick = () => UI.closeModal();
@@ -198,7 +200,7 @@ const PrestamosView = {
           const tipo = tienePagos ? prestamo.tipo : (fd.get('tipo') || prestamo?.tipo);
           const monto = parseFloat(fd.get('monto'));
           const montoPagado = prestamo ? (prestamo.montoPagado || 0) : (parseFloat(fd.get('montoPagado')) || 0);
-          const soloRegistro = !prestamo && fd.get('soloRegistro') === 'on';
+          const soloRegistro = !prestamo && root.querySelector('#pf-solo-registro').checked;
           const cuentaId = (!prestamo && !soloRegistro) ? fd.get('cuentaId') : null;
           const cuenta = cuentaId ? Storage.find('cuentas', cuentaId) : null;
 
@@ -217,13 +219,13 @@ const PrestamosView = {
             soloRegistro: soloRegistro || undefined
           };
 
-          if (!prestamo && cuenta) {
-            cuenta.saldo += tipo === 'dado' ? -monto : monto;
-          }
+          // Lo ya abonado también pasó por la cuenta (el servidor lo registra como un abono).
+          const efecto = (tipo === 'dado' ? -1 : 1) * (monto - montoPagado);
+          if (!prestamo && cuenta) cuenta.saldo += efecto;
 
           const revertirSaldo = () => {
             if (!prestamo && cuenta) {
-              cuenta.saldo -= tipo === 'dado' ? -monto : monto;
+              cuenta.saldo -= efecto;
               CuentasView.render();
             }
           };
@@ -299,6 +301,7 @@ const PrestamosView = {
         soloRegistroChk.addEventListener('change', () => {
           cuentaRow.style.display = soloRegistroChk.checked ? 'none' : '';
         });
+        UI.fijarSoloRegistro(soloRegistroChk, cuentaRow);
 
         root.querySelector('#cancel-btn').onclick = () => UI.closeModal();
         root.querySelector('#pago-form').onsubmit = (e) => {
@@ -306,7 +309,7 @@ const PrestamosView = {
           if (!UI.guardSubmit(e)) return;
           const fd = new FormData(e.target);
           const monto = parseFloat(fd.get('monto'));
-          const soloRegistro = fd.get('soloRegistro') === 'on';
+          const soloRegistro = soloRegistroChk.checked;
           const cuentaId = soloRegistro ? null : fd.get('cuentaId');
           const fecha = fd.get('fecha') || todayISO();
           const cuenta = soloRegistro ? null : Storage.find('cuentas', cuentaId);

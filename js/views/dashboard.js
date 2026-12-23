@@ -89,15 +89,16 @@ const DashboardView = {
 
     const tarjetasPendientes = Storage.get('tarjetas')
       .filter(t => t.activa && typeof TarjetasView !== 'undefined' && !TarjetasView.pagadoEsteCiclo(t) && TarjetasView.totalPorPagar(t) > 0)
-      .map(t => ({ id: t.id, nombre: t.nombre, prox: TarjetasView.proximoCorte(t.diaCorte), monto: TarjetasView.totalPorPagar(t), moneda: t.moneda, esTarjeta: true }));
+      .map(t => ({ id: t.id, nombre: t.nombre, prox: TarjetasView.cicloInicio(t.diaCorte), monto: TarjetasView.totalPorPagar(t), moneda: t.moneda, esTarjeta: true }));
 
     const proximosPagos = deudas
-      .map(d => ({ ...d, prox: DeudasView.proximoPago(d.diaPago) }))
+      .filter(d => !DeudasView.saldada(d))
+      .map(d => ({ ...d, prox: DeudasView.vencimientoPendiente(d) }))
       .concat(tarjetasPendientes)
       .sort((a, b) => a.prox.localeCompare(b.prox))
       .slice(0, 4);
 
-    const recientes = transacciones.slice().sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 4);
+    const recientes = transacciones.slice().sort((a, b) => b.fecha.localeCompare(a.fecha) || (Number(b.id) || Infinity) - (Number(a.id) || Infinity)).slice(0, 4);
 
     const icons = {
       ingreso: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
@@ -117,15 +118,15 @@ const DashboardView = {
     const txHtml = recientes.map(t => {
       const cuenta = Storage.find('cuentas', t.cuentaId);
       const signo = t.tipo === 'gasto' ? '-' : t.tipo === 'ingreso' ? '+' : '';
-      const titulo = t.descripcion || (t.categoria ? t.categoria[0].toUpperCase() + t.categoria.slice(1) : TIPO_MOVIMIENTO_LABELS[t.tipo]);
+      const titulo = t.descripcion || formatCategoria(t.categoria) || TIPO_MOVIMIENTO_LABELS[t.tipo];
       return `
         <div class="tx-item">
           <div class="tx-icon ${t.tipo}">${icons[t.tipo]}</div>
           <div class="tx-body">
             <div class="tx-title">${escapeHtml(titulo)}</div>
-            <div class="tx-sub">${escapeHtml(cuenta ? cuenta.nombre : '—')} · ${formatDate(t.fecha)}</div>
+            <div class="tx-sub">${escapeHtml(cuenta ? cuenta.nombre : '—')} · ${formatDateCorta(t.fecha)}</div>
           </div>
-          <div class="tx-amount ${t.tipo}" data-count="${t.monto}" data-count-currency="${cuenta?.moneda || 'COP'}" data-count-prefix="${signo}">${signo}${formatMoney(0, cuenta?.moneda)}</div>
+          <div class="tx-amount ${t.tipo}">${signo}${formatMoney(t.monto, cuenta?.moneda)}</div>
         </div>`;
     }).join('') || '<div class="empty-state">Sin movimientos aún.</div>';
 
@@ -133,15 +134,15 @@ const DashboardView = {
       const dias = daysUntil(d.prox);
       const { icon, color } = d.esTarjeta ? { icon: ICON_CARD, color: 'var(--accent-2)' }
         : (typeof DeudasView !== 'undefined' && DeudasView.iconoDeuda) ? DeudasView.iconoDeuda(d) : { icon: icons.transferencia, color: 'var(--accent)' };
-      const vencido = dias !== null && dias < 0;
-      const urgente = dias !== null && dias >= 0 && dias <= 3;
-      const diasTexto = vencido ? 'Vencido' : dias === 0 ? 'Hoy' : dias === 1 ? 'Mañana' : `En ${dias} días`;
+      const vencido = dias < 0 && !d.esTarjeta;
+      const urgente = d.esTarjeta || (dias >= 0 && dias <= 3);
+      const diasTexto = d.esTarjeta ? 'Por pagar' : vencido ? `Atrasado ${plural(-dias, 'día', 'días')}` : dias === 0 ? 'Hoy' : dias === 1 ? 'Mañana' : `En ${dias} días`;
       return `
         <div class="tx-item" style="cursor:pointer;" ${d.esTarjeta ? `data-ir-tarjeta="${d.id}"` : `data-ir-deuda="${d.id}"`}>
           <div class="tx-icon" style="background:color-mix(in srgb, ${color} 16%, transparent);color:${color};">${icon}</div>
           <div class="tx-body">
             <div class="tx-title">${escapeHtml(d.nombre)}</div>
-            <div class="tx-sub">${formatDate(d.prox)}</div>
+            <div class="tx-sub">${d.esTarjeta ? 'Extracto del ' : ''}${formatDateCorta(d.prox)}</div>
           </div>
           <div style="text-align:right;flex-shrink:0;">
             <div class="tx-amount">${formatMoney(d.monto, d.moneda)}</div>

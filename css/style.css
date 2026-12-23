@@ -1,4 +1,6 @@
 :root {
+  color-scheme: dark; /* calendario, checkbox y scroll nativos legibles sobre fondo oscuro */
+  accent-color: #7ee0c4;
   --bg: #0a0c10;
   --bg-panel: #12151b;
   --bg-panel-2: #161b22;
@@ -27,6 +29,7 @@ body {
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
+body.con-modal { overflow: hidden; }
 
 .app {
   display: flex;
@@ -99,6 +102,8 @@ body {
   padding: 0;
   overflow: hidden;
   background: var(--bg-panel-2);
+  color: var(--accent);
+  font: 700 16px var(--font-body);
   cursor: pointer;
 }
 .user-avatar { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -128,7 +133,7 @@ body {
 
 .content {
   flex: 1;
-  padding: 20px 20px calc(var(--nav-h) + 28px);
+  padding: 20px 20px calc(var(--nav-h) + 28px + env(safe-area-inset-bottom, 0px));
   width: 100%;
 }
 
@@ -142,7 +147,7 @@ body {
   z-index: 30;
   max-width: 560px;
   margin: 0 auto;
-  height: var(--nav-h);
+  height: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); /* la barra de gestos no le quita alto a los botones */
   display: flex;
   align-items: center;
   justify-content: space-around;
@@ -204,7 +209,7 @@ body {
 .btn.secondary { background: var(--bg-panel-2); color: var(--text); border: 1px solid var(--border); font-weight: 600; }
 .btn.danger { background: var(--danger); color: #2a0f0f; }
 .btn.warning { background: var(--warning); color: #2a1f0a; }
-.btn.warning:disabled, .btn.danger:disabled { opacity: 0.75; cursor: default; }
+.btn:disabled { opacity: 0.5; cursor: default; filter: none; }
 .btn.small { padding: 6px 12px; font-size: 12.5px; min-height: 32px; }
 .btn.icon { padding: 8px 10px; }
 
@@ -354,7 +359,14 @@ tr:last-child td { border-bottom: none; }
 .form-row.inline > div { flex: 1; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .checkbox-row { display: flex; align-items: center; gap: 8px; }
-.checkbox-row input { width: auto; min-height: auto; }
+.form-row input[type=checkbox] { width: 20px; height: 20px; min-height: 0; padding: 0; margin: 0; flex-shrink: 0; }
+.checkbox-row label { flex: 1; min-height: 32px; display: flex; align-items: center; }
+.form-error { margin: 0; padding: 10px 12px; border-radius: 10px; background: rgba(224,135,135,0.15); color: var(--danger); font-size: 13px; font-weight: 600; }
+
+/* Pagos de varios miembros: casilla, nombre y monto en una sola línea */
+.fila-miembro { display: flex; align-items: center; gap: 12px; }
+.fila-miembro label { flex: 1; min-width: 0; margin: 0; font-size: 14px; color: var(--text); }
+.fila-miembro .money-input { width: 130px; flex-shrink: 0; }
 
 /* Campo de monto: símbolo, separadores en vivo y chips de suma rápida */
 .money-input-field { position: relative; }
@@ -460,7 +472,11 @@ tr:last-child td { border-bottom: none; }
 .more-menu-icon { width: 22px; height: 22px; color: var(--accent); flex-shrink: 0; display: flex; }
 .more-menu-icon svg { width: 100%; height: 100%; }
 
-.notif-item { display: flex; align-items: center; gap: 12px; padding: 10px; }
+.notif-item {
+  display: flex; align-items: center; gap: 12px; padding: 10px; width: 100%; text-align: left; cursor: pointer;
+  background: transparent; border: none; border-radius: 10px; color: var(--text); font-family: var(--font-body);
+}
+.notif-item:hover { background: var(--bg-panel-2); }
 .notif-icon { width: 36px; height: 36px; border-radius: 11px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .notif-icon svg { width: 16px; height: 16px; }
 .notif-icon.warn { background: rgba(224,184,119,0.15); color: var(--warning); }
@@ -716,6 +732,7 @@ tr:last-child td { border-bottom: none; }
   background: var(--bg-panel); border: 1px solid var(--border); border-radius: 16px;
   padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
 }
+[data-abrir] { cursor: pointer; }
 .debt-item-top { display: flex; align-items: center; gap: 12px; }
 .debt-icon { width: 44px; height: 44px; border-radius: 13px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .debt-icon svg { width: 20px; height: 20px; }
@@ -755,7 +772,7 @@ tr:last-child td { border-bottom: none; }
 }
 .month-stat-card.ingresos { background: linear-gradient(160deg, rgba(126,224,196,0.14), var(--bg-panel) 70%); border-color: rgba(126,224,196,0.25); }
 .month-stat-card.gastos { background: linear-gradient(160deg, rgba(224,135,135,0.14), var(--bg-panel) 70%); border-color: rgba(224,135,135,0.25); }
-.month-stat-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; margin-bottom: 8px; }
+.month-stat-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700; margin-bottom: 16px; } /* deja el monto por debajo del círculo */
 .month-stat-card.ingresos .month-stat-label { color: var(--accent); }
 .month-stat-card.gastos .month-stat-label { color: var(--danger); }
 .month-stat-value { font-family: var(--font-display); font-size: clamp(16px, 5vw, 20px); font-weight: 700; overflow-wrap: break-word; margin-bottom: 8px; }
@@ -810,6 +827,12 @@ tr:last-child td { border-bottom: none; }
 .cat-row-right { text-align: right; flex-shrink: 0; }
 .cat-row-amount { font-family: var(--font-display); font-size: 13.5px; font-weight: 700; }
 .cat-row-count { font-size: 10.5px; color: var(--text-dim); margin-top: 2px; }
+
+/* Compras de tarjeta: datos arriba y acciones en su propia línea */
+.compra { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.compra:last-child { border-bottom: none; }
+.compra-datos { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.compra-acciones { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
 
 /* Pantalla de detalle */
 .detail-topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }

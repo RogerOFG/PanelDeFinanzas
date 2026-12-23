@@ -23,20 +23,63 @@ const App = {
     try {
       await Storage.initFromServer();
     } catch (e) {
-      UI.toast('No se pudo conectar con el servidor: ' + e.message, 'danger');
+      if (Auth.currentUser) this.mostrarErrorCarga(e);
       return;
     }
+    this.conectarNavegacion();
+
+    this.renderCurrentView();
+    setTimeout(() => DeudasView.checkReminders(), 600);
+    ExchangeRate.refreshIfNeeded();
+  },
+
+  mostrarErrorCarga(e) {
+    const vista = document.getElementById(`view-${this.currentView}`);
+    vista.innerHTML = `
+      <div class="empty-state card">
+        <p><strong>No se pudieron cargar tus datos</strong></p>
+        <p>${escapeHtml(e.message)}</p>
+        <button class="btn" id="reintentar-carga">Reintentar</button>
+      </div>`;
+    vista.querySelector('#reintentar-carga').onclick = () => this.init();
+  },
+
+  conectarNavegacion() {
+    if (this._conectada) return; // init() se repite al reintentar o al volver a iniciar sesión
+    this._conectada = true;
     document.querySelectorAll('.nav-btn[data-view]').forEach(btn => {
       btn.addEventListener('click', () => this.navigate(btn.dataset.view));
     });
     document.getElementById('nav-more-btn').addEventListener('click', () => this.openMore());
     document.getElementById('notif-btn').addEventListener('click', () => this.openNotifications());
 
-    this.renderCurrentView();
-    this.updateNotifDot();
-    this.requestNotifPermission();
-    setTimeout(() => DeudasView.checkReminders(), 600);
-    ExchangeRate.refreshIfNeeded();
+    // Botón Atrás del celular: mientras haya algo que cerrar (modal, detalle o sección) se
+    // mantiene una entrada extra en el historial, para que Atrás lo cierre en vez de salir de la app.
+    window.addEventListener('popstate', () => this.atras());
+    document.addEventListener('click', () => setTimeout(() => {
+      if (this.hayAtras() && !history.state?.finbot) history.pushState({ finbot: 1 }, '');
+    }), true);
+  },
+
+  // Función que cierra el detalle abierto en la vista actual, o null si está en su lista.
+  cerrarDetalle() {
+    if (this.currentView === 'deudas' && DeudasView.detalleId) return () => { DeudasView.detalleId = null; };
+    if (this.currentView === 'tarjetas' && TarjetasView.detalleId) return () => { TarjetasView.detalleId = null; };
+    if (this.currentView === 'historial' && HistorialView.detalleYm) return () => { HistorialView.detalleYm = null; };
+    return null;
+  },
+
+  hayAtras() {
+    return !!document.querySelector('.modal') || !!this.cerrarDetalle() || this.currentView !== 'dashboard';
+  },
+
+  atras() {
+    const cerrar = this.cerrarDetalle();
+    if (document.querySelector('.modal')) UI.closeModal();
+    else if (cerrar) { cerrar(); this.renderCurrentView(); window.scrollTo(0, 0); }
+    else if (this.currentView !== 'dashboard') this.navigate('dashboard');
+    else { history.back(); return; }
+    if (this.hayAtras()) history.pushState({ finbot: 1 }, '');
   },
 
   pendingReminders() {
@@ -54,16 +97,22 @@ const App = {
       .sort((a, b) => a.dias - b.dias);
   },
 
-  requestNotifPermission() {
-    if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission();
-    }
+  // Los navegadores piden que el permiso se solicite desde un toque del usuario (ver Ajustes).
+  async activarAvisos() {
+    if (await Notification.requestPermission() === 'granted') DeudasView.checkReminders({ soloSistema: true });
   },
 
-  sendBrowserNotif(title, body) {
-    if ('Notification' in window && Notification.permission === 'granted') {
-      try { new Notification(title, { body, icon: '/icon-192.png' }); } catch (e) {}
-    }
+  // `clave` identifica el aviso: se muestra como máximo una vez al día, no cada vez que se abre la app.
+  sendBrowserNotif(clave, title, body) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const enviados = JSON.parse(localStorage.getItem('finbot_avisos') || '{}');
+    if (enviados[clave] === todayISO()) return;
+    localStorage.setItem('finbot_avisos', JSON.stringify({ ...enviados, [clave]: todayISO() }));
+    const opciones = { body, icon: '/assets/icon-192.png', tag: clave };
+    // Chrome en Android no permite `new Notification()`: solo a través del service worker.
+    Promise.resolve(navigator.serviceWorker?.getRegistration())
+      .then(reg => reg ? reg.showNotification(title, opciones) : new Notification(title, opciones))
+      .catch(() => {});
   },
 
   updateNotifDot() {
@@ -78,26 +127,26 @@ const App = {
     UI.openModal('Notificaciones', `
       <div class="more-menu">
         ${pendientes.map(d => `
-          <div class="notif-item" data-ir-deuda="${d.id}" style="cursor:pointer;">
+          <button class="notif-item" data-ir-deuda="${d.id}">
             <span class="notif-icon ${d.vencido || d.dias === 0 ? 'danger' : 'warn'}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
             </span>
             <div>
-              <div class="notif-title">${d.vencido ? `${escapeHtml(d.nombre)} — atrasado ${Math.abs(d.dias)} día(s)` : `${escapeHtml(d.nombre)} vence ${d.dias === 0 ? 'hoy' : `en ${d.dias} día(s)`}`}</div>
+              <div class="notif-title">${escapeHtml(d.nombre)}${d.vencido ? ` — atrasado ${plural(-d.dias, 'día', 'días')}` : ` vence ${d.dias === 0 ? 'hoy' : `en ${plural(d.dias, 'día', 'días')}`}`}</div>
               <div class="notif-sub">${formatMoney(d.monto, d.moneda)} · ${formatDate(d.prox)}</div>
             </div>
-          </div>
+          </button>
         `).join('')}
         ${miembrosPendientes.map(r => `
-          <div class="notif-item" data-ir-miembro="${r.miembro.id}" data-ir-deuda="${r.deuda.id}" style="cursor:pointer;">
+          <button class="notif-item" data-ir-miembro="${r.miembro.id}" data-ir-deuda="${r.deuda.id}">
             <span class="notif-icon ${r.vencido || r.dias <= 0 ? 'danger' : 'warn'}">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 8 0 0116 0v1"/></svg>
             </span>
             <div>
               <div class="notif-title">Falta marcar el pago de ${escapeHtml(r.miembro.nombre)}${r.vencido ? ' (atrasado)' : ''}</div>
-              <div class="notif-sub">${escapeHtml(r.deuda.nombre)} · ${formatMoney(r.miembro.montoMensual, r.deuda.moneda)}</div>
+              <div class="notif-sub">${escapeHtml(r.deuda.nombre)} · debe ${formatMoney(DeudasView.montoSugeridoMiembro(r.miembro, r.deuda), r.deuda.moneda)}</div>
             </div>
-          </div>
+          </button>
         `).join('')}
         ${(pendientes.length === 0 && miembrosPendientes.length === 0) ? '<div class="empty-state">No tienes notificaciones pendientes.</div>' : ''}
       </div>
@@ -129,6 +178,7 @@ const App = {
     localStorage.setItem('finbot_last_view', view);
     if (view === 'deudas' && typeof DeudasView !== 'undefined') DeudasView.detalleId = null;
     if (view === 'historial' && typeof HistorialView !== 'undefined') HistorialView.detalleYm = null;
+    if (view === 'tarjetas') TarjetasView.detalleId = null;
     this.activateView(view);
     this.renderCurrentView();
   },
@@ -138,6 +188,7 @@ const App = {
     document.getElementById('nav-more-btn').classList.toggle('active', this.moreViews.includes(view));
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
     document.getElementById('view-title').textContent = this.views[view].title;
+    window.scrollTo(0, 0);
   },
 
   openMore() {
@@ -173,6 +224,16 @@ const App = {
     this.views[this.currentView].renderer();
   }
 };
+
+// Tras cada cambio las vistas se redibujan entre sí; hacerlo con una oculta es trabajo
+// perdido, porque navigate() la dibuja al entrar.
+Object.entries({
+  dashboard: DashboardView, cuentas: CuentasView, transacciones: TransaccionesView, metas: MetasView, prestamos: PrestamosView,
+  deudas: DeudasView, tarjetas: TarjetasView, historial: HistorialView, ajustes: AjustesView
+}).forEach(([nombre, vista]) => {
+  const dibujar = vista.render;
+  vista.render = function () { if (App.currentView === nombre) dibujar.call(this); };
+});
 
 document.addEventListener('DOMContentLoaded', () => {
   Auth.init(() => App.init());

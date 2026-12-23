@@ -1,6 +1,6 @@
-const express = require('express');
 const pool = require('../db');
-const router = express.Router();
+const { crearRouter, responderError, hoyBogota } = require('../util');
+const router = crearRouter();
 
 const SELECT_FIELDS = `id, nombre, cupo, moneda, dia_corte AS "diaCorte",
   cuota_manejo AS "cuotaManejo", cuota_manejo_modo AS "cuotaManejoModo", activa, notas`;
@@ -17,10 +17,6 @@ function fechaDiaMes(y, m, dia) {
 
 function aISO(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-function hoyBogota() {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
 }
 
 // Corte más reciente <= hoy (Bogotá) y el anterior, como 'YYYY-MM-DD'.
@@ -49,25 +45,21 @@ function validarCompra({ montoTotal, cuotas, cuotasPagadas }) {
   return null;
 }
 
-async function conDetalle(tarjeta) {
-  const compras = await pool.query(
-    `SELECT ${COMPRA_FIELDS} FROM compras_tarjeta WHERE tarjeta_id=$1 ORDER BY fecha DESC, id DESC;`,
-    [tarjeta.id]
-  );
-  const pagos = await pool.query(
-    `SELECT monto, fecha::text, cuenta_id AS "cuentaId" FROM pagos_tarjeta WHERE tarjeta_id=$1 ORDER BY fecha ASC;`,
-    [tarjeta.id]
-  );
-  return { ...tarjeta, compras: compras.rows, historialPagos: pagos.rows };
+const DETALLE = `
+  COALESCE((SELECT json_agg(c) FROM (SELECT ${COMPRA_FIELDS} FROM compras_tarjeta WHERE tarjeta_id = tarjetas_credito.id ORDER BY fecha DESC, id DESC) c), '[]') AS compras,
+  COALESCE((SELECT json_agg(p) FROM (SELECT monto, fecha::text, cuenta_id AS "cuentaId" FROM pagos_tarjeta WHERE tarjeta_id = tarjetas_credito.id ORDER BY pagos_tarjeta.fecha ASC) p), '[]') AS "historialPagos"`;
+
+async function conDetalle({ id }) {
+  const { rows } = await pool.query(`SELECT ${SELECT_FIELDS}, ${DETALLE} FROM tarjetas_credito WHERE id=$1;`, [id]);
+  return rows[0];
 }
 
 router.get('/', async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT ${SELECT_FIELDS} FROM tarjetas_credito WHERE usuario_id = $1 ORDER BY dia_corte ASC;`,
+    `SELECT ${SELECT_FIELDS}, ${DETALLE} FROM tarjetas_credito WHERE usuario_id = $1 ORDER BY dia_corte ASC;`,
     [req.usuario.id]
   );
-  const conDetalles = await Promise.all(rows.map(conDetalle));
-  res.json(conDetalles);
+  res.json(rows);
 });
 
 router.post('/', async (req, res) => {
@@ -164,6 +156,8 @@ router.post('/:id/pago', async (req, res) => {
     if (!cuenta.rows[0]) throw new Error('Cuenta no encontrada');
 
     const { actual, previo } = cortes(tarjeta.rows[0].dia_corte);
+    // Con una fecha anterior al corte, el pago no contaría para este extracto y se podría cobrar dos veces.
+    if (fecha && fecha < actual) throw new Error(`La fecha del pago no puede ser anterior al corte (${actual})`);
 
     const yaPagado = await client.query(`SELECT 1 FROM pagos_tarjeta WHERE tarjeta_id=$1 AND fecha >= $2 LIMIT 1;`, [req.params.id, actual]);
     if (yaPagado.rows[0]) throw new Error('El extracto de este corte ya fue pagado');
@@ -211,7 +205,7 @@ router.post('/:id/pago', async (req, res) => {
     res.status(201).json(await conDetalle(actualizada.rows[0]));
   } catch (e) {
     await client.query('ROLLBACK');
-    res.status(400).json({ error: e.message });
+    responderError(res, e);
   } finally {
     client.release();
   }
@@ -273,7 +267,7 @@ router.post('/:id/devolucion', async (req, res) => {
     res.json(await conDetalle(actualizada.rows[0]));
   } catch (e) {
     await client.query('ROLLBACK');
-    res.status(400).json({ error: e.message });
+    responderError(res, e);
   } finally {
     client.release();
   }

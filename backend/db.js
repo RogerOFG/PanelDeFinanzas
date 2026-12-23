@@ -15,6 +15,9 @@ const pool = new Pool({
   ssl: { rejectUnauthorized: false }
 });
 
+// Si la base cierra una conexión inactiva, el pool emite 'error'; sin este listener Node termina el proceso.
+pool.on('error', (e) => console.error('Conexión inactiva perdida:', e.message));
+
 // El proyecto no usa un framework de migraciones — las columnas nuevas se
 // agregan de forma idempotente al arrancar el backend, así siempre coinciden
 // con lo que esperan las rutas sin importar dónde corra (local o producción).
@@ -71,6 +74,9 @@ async function migrate() {
   // Enlace directo del préstamo con su movimiento original (antes se buscaba por texto).
   await pool.query(`ALTER TABLE prestamos ADD COLUMN IF NOT EXISTS cuenta_id INTEGER REFERENCES cuentas(id) ON DELETE SET NULL;`);
   await pool.query(`ALTER TABLE prestamos ADD COLUMN IF NOT EXISTS transaccion_id INTEGER REFERENCES transacciones(id) ON DELETE SET NULL;`);
+
+  // true/false en préstamos nuevos; NULL en los anteriores, que aún se buscan por descripción.
+  await pool.query(`ALTER TABLE prestamos ADD COLUMN IF NOT EXISTS solo_registro BOOLEAN;`);
 
   // Compras a las que un pago de extracto les sumó una cuota, para poder revertirlo.
   await pool.query(`ALTER TABLE pagos_tarjeta ADD COLUMN IF NOT EXISTS compras_ids INTEGER[] NOT NULL DEFAULT '{}';`);

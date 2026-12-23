@@ -78,7 +78,7 @@ const HistorialView = {
       if (t.tipo === 'ingreso' && !excluida) m.ingresos += monto;
       else if (t.tipo === 'gasto' && !excluida) m.gastos += monto;
 
-      if (t.categoria && t.tipo !== 'transferencia') {
+      if (t.categoria && t.tipo !== 'transferencia' && !excluida) {
         if (!m.categorias[t.categoria]) m.categorias[t.categoria] = { categoria: t.categoria, totalIngreso: 0, totalGasto: 0, cantidad: 0 };
         const c = m.categorias[t.categoria];
         c.cantidad++;
@@ -138,12 +138,12 @@ const HistorialView = {
       const balance = m.ingresos - m.gastos;
       const top = topCategorias(m);
       return `
-        <div class="debt-item month-card ${m.ym === mesActual ? 'current' : ''}">
-          <div class="debt-item-top" data-abrir="${m.ym}">
+        <div class="debt-item month-card ${m.ym === mesActual ? 'current' : ''}" data-abrir="${m.ym}">
+          <div class="debt-item-top">
             <div class="debt-icon" style="background:color-mix(in srgb, var(--accent-3) 16%, transparent);color:var(--accent-3);">${ICON_CALENDAR}</div>
             <div class="debt-item-body">
               <div class="debt-item-name">${this.nombreMes(m.ym)}</div>
-              <div class="debt-item-sub">${m.cantidadMovimientos} movimiento(s)</div>
+              <div class="debt-item-sub">${plural(m.cantidadMovimientos, 'movimiento', 'movimientos')}</div>
             </div>
             <span class="debt-item-chevron">${ICON_CHEVRON}</span>
           </div>
@@ -185,7 +185,8 @@ const HistorialView = {
     const m = todos.find(x => x.ym === ym);
     const anterior = todos.find(x => x.ym === this.mesAnterior(ym));
     const balance = m.ingresos - m.gastos;
-    const dias = this.diasDelMes(ym);
+    // En el mes en curso se promedia por los días transcurridos, no por los que faltan.
+    const dias = ym === todayISO().slice(0, 7) ? Number(todayISO().slice(8)) : this.diasDelMes(ym);
     const promedioDiario = balance / dias;
 
     const variacion = (actual, previo) => {
@@ -229,7 +230,7 @@ const HistorialView = {
           </div>
           <div class="cat-row-right">
             <div class="cat-row-amount">${rightPrimary}</div>
-            <div class="cat-row-count">${c.cantidad} registro(s)</div>
+            <div class="cat-row-count">${plural(c.cantidad, 'registro', 'registros')}</div>
           </div>
         </div>`;
     };
@@ -239,7 +240,7 @@ const HistorialView = {
         <button class="icon-btn" id="hist-back" aria-label="Volver">${ICON_BACK}</button>
         <div style="text-align:center;flex:1;">
           <div class="detail-topbar-title">${this.nombreMes(ym)}</div>
-          <div class="debt-item-sub" style="justify-content:center;">${ICON_CALENDAR}${m.cantidadMovimientos} movimiento(s)</div>
+          <div class="debt-item-sub" style="justify-content:center;">${ICON_CALENDAR}${plural(m.cantidadMovimientos, 'movimiento', 'movimientos')}</div>
         </div>
         <span style="width:40px;"></span>
       </div>

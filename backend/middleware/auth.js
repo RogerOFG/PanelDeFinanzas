@@ -20,4 +20,4 @@ async function requireAuth(req, res, next) {
   next();
 }
 
-module.exports = { requireAuth };
+module.exports = { requireAuth: (req, res, next) => requireAuth(req, res, next).catch(next) };

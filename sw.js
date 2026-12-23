@@ -43,6 +43,14 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Tocar un aviso de pago abre la app (o trae al frente la que ya esté abierta).
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window' }).then((abiertas) => abiertas[0] ? abiertas[0].focus() : self.clients.openWindow('/'))
+  );
+});
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
@@ -55,8 +63,9 @@ self.addEventListener('fetch', (event) => {
   // solo cae al caché si no hay red (offline). Con cache-first el navegador
   // quedaba pegado a una copia vieja del HTML/CSS/JS para siempre, aunque
   // se publicaran cambios — network-first evita ese problema.
+  // `no-cache` revalida con el servidor: sin esto, la caché HTTP podía mezclar JS viejo y nuevo tras un despliegue.
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, { cache: 'no-cache' })
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();

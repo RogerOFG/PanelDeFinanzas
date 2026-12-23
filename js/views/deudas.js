@@ -98,6 +98,7 @@ const DeudasView = {
 
   estadoDeuda(d) {
     if (!d.activa) return { label: 'Inactiva', cls: 'tipo' };
+    if (this.saldada(d)) return { label: 'Saldada', cls: 'pos' };
     if (this.pagadoEsteCiclo(d)) return { label: 'Pagado', cls: 'pos' };
     if (this.estaAtrasado(d)) return { label: 'Atrasado', cls: 'neg' };
     const dias = daysUntil(this.proximoPago(d.diaPago));
@@ -112,7 +113,7 @@ const DeudasView = {
 
   renderLista() {
     const container = document.getElementById('view-deudas');
-    const todas = Storage.get('deudas').slice().sort((a, b) => (a.diaPago || 31) - (b.diaPago || 31));
+    const todas = Storage.get('deudas').slice().sort((a, b) => (b.activa - a.activa) || (a.diaPago || 31) - (b.diaPago || 31));
 
     if (todas.length === 0) {
       container.innerHTML = `
@@ -124,7 +125,7 @@ const DeudasView = {
       return;
     }
 
-    const activas = todas.filter(d => d.activa);
+    const activas = todas.filter(d => d.activa && !this.saldada(d));
     const activasFiltradas = activas.filter(d => this.filtro === 'todos' || d.tipo === this.filtro);
     const totalMensual = activasFiltradas.reduce((sum, d) => sum + toBaseCurrency(d.monto, d.moneda), 0);
     const labelTotal = this.filtro === 'suscripcion' ? 'Total mensual en suscripciones'
@@ -146,8 +147,8 @@ const DeudasView = {
             <div class="debt-icon" style="background:color-mix(in srgb, ${color} 16%, transparent);color:${color};">${icon}</div>
             <div class="debt-item-body">
               <div class="debt-item-name">${escapeHtml(d.nombre)} <span class="pill" style="background:color-mix(in srgb, ${color} 16%, transparent);color:${color};">${CATEGORIAS_SUSCRIPCION[d.categoria]?.label || 'Otros'}</span></div>
-              <div class="debt-item-sub">Próximo pago: ${d.diaPago} de cada mes</div>
-              <div class="debt-item-sub">${ICON_USERS}${activosCount ? `${pagadosCount} de ${activosCount} miembros pagaron` : '0 miembros'}</div>
+              <div class="debt-item-sub">Día ${d.diaPago} de cada mes</div>
+              ${activosCount ? `<div class="debt-item-sub">${ICON_USERS}${pagadosCount} de ${activosCount} pagaron</div>` : ''}
             </div>
             <div class="debt-item-right">
               <div class="debt-item-amount">${formatMoney(d.monto, d.moneda)}<span class="text-dim" style="font-size:10.5px;font-weight:400;">/mes</span></div>
@@ -164,13 +165,14 @@ const DeudasView = {
       const pendiente = tieneTotal ? Math.max(0, d.montoTotal - (d.montoPagado || 0)) : null;
       const pct = tieneTotal ? Math.min(100, Math.round(((d.montoPagado || 0) / d.montoTotal) * 100)) : 0;
       const pagadoEsteCiclo = this.pagadoEsteCiclo(d);
+      const estado = this.estadoDeuda(d);
       return `
         <div class="debt-item">
           <div class="debt-item-top" data-abrir="${d.id}">
             <div class="debt-icon" style="background:color-mix(in srgb, ${color} 16%, transparent);color:${color};">${icon}</div>
             <div class="debt-item-body">
-              <div class="debt-item-name">${escapeHtml(d.nombre)} <span class="pill warn">Deuda</span></div>
-              <div class="debt-item-sub">Próximo pago: ${d.diaPago} de cada mes</div>
+              <div class="debt-item-name">${escapeHtml(d.nombre)} <span class="pill ${estado.cls}">${estado.label}</span></div>
+              <div class="debt-item-sub">Día ${d.diaPago} de cada mes</div>
             </div>
             <div class="debt-item-right">
               <div class="debt-item-amount">${formatMoney(d.monto, d.moneda)}<span class="text-dim" style="font-size:10.5px;font-weight:400;">/mes</span></div>
@@ -185,7 +187,7 @@ const DeudasView = {
           ` : ''}
           <div class="debt-item-actions">
             <button class="btn secondary small" data-abrir="${d.id}">Ver detalle</button>
-            ${d.activa ? `<button class="btn ${pagadoEsteCiclo ? 'secondary' : ''} small" ${pagadoEsteCiclo ? 'disabled' : ''} data-pagar="${d.id}">${pagadoEsteCiclo ? 'Ya pagado' : 'Pagar ahora →'}</button>` : ''}
+            ${d.activa && !this.saldada(d) ? `<button class="btn ${pagadoEsteCiclo ? 'secondary' : ''} small" ${pagadoEsteCiclo ? 'disabled' : ''} data-pagar="${d.id}">${pagadoEsteCiclo ? 'Ya pagado' : 'Pagar ahora →'}</button>` : ''}
           </div>
         </div>`;
     };
@@ -195,7 +197,7 @@ const DeudasView = {
         <div class="hero-card-left">
           <div class="hero-label">${labelTotal}</div>
           <div class="hero-value" data-count="${totalMensual}" data-count-currency="COP">${formatMoney(0, 'COP')}</div>
-          <div class="hero-sub">${activasFiltradas.length} ${activasFiltradas.length === 1 ? 'activo' : 'activos'} este mes</div>
+          <div class="hero-sub">${plural(activasFiltradas.length, 'activa', 'activas')} este mes</div>
         </div>
         <div class="hero-icon-badge">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 010-4h14v4"/><path d="M3 5v14a2 2 0 002 2h16v-5"/><path d="M18 12a2 2 0 000 4h4v-4z"/></svg>
@@ -210,8 +212,8 @@ const DeudasView = {
 
       ${this.filtro !== 'deuda' ? `
         <div class="section-header">
-          <span class="section-title">Suscripciones activas</span>
-          <button class="link-btn" id="add-suscripcion">Agregar +</button>
+          <span class="section-title">Suscripciones</span>
+          <button class="link-btn" id="add-suscripcion">+ Agregar</button>
         </div>
         <div class="debt-list">${suscripciones.length ? suscripciones.map(filaSuscripcion).join('') : '<div class="empty-state card">Sin suscripciones.</div>'}</div>
       ` : ''}
@@ -219,7 +221,7 @@ const DeudasView = {
       ${this.filtro !== 'suscripcion' ? `
         <div class="section-header">
           <span class="section-title">Deudas</span>
-          <button class="link-btn" id="add-deuda">Agregar deuda +</button>
+          <button class="link-btn" id="add-deuda">+ Agregar</button>
         </div>
         <div class="debt-list">${deudas.length ? deudas.map(filaDeuda).join('') : '<div class="empty-state card">Sin deudas.</div>'}</div>
       ` : ''}
@@ -266,9 +268,9 @@ const DeudasView = {
           <div class="member-avatar" style="background:${avatarColors[i % avatarColors.length]};">${this.initials(m.nombre)}</div>
           <div class="member-body">
             <div class="member-name">${escapeHtml(m.nombre)}</div>
-            <div class="member-role">Miembro</div>
+            <div class="member-role">${m.activo && !pagado ? `Debe ${formatMoney(this.montoSugeridoMiembro(m, d), d.moneda)}` : `Cuota ${formatMoney(m.montoMensual, d.moneda)}`}</div>
           </div>
-          <span class="pill ${!m.activo ? 'tipo' : (pagado ? 'pos' : 'warn')}">${!m.activo ? 'Inactivo' : (pagado ? 'Activo' : 'Pendiente de pago')}</span>
+          <span class="pill ${!m.activo ? 'tipo' : (pagado ? 'pos' : 'warn')}">${!m.activo ? 'Inactivo' : (pagado ? 'Al día' : 'Pendiente')}</span>
         </div>`;
     };
 
@@ -305,7 +307,7 @@ const DeudasView = {
       <div class="card" style="margin-bottom:16px;">
         <p class="card-title">Resumen</p>
         <div class="detail-row">
-          <span class="detail-row-label">${ICON_CALENDAR} Próximo pago</span>
+          <span class="detail-row-label">${ICON_CALENDAR} Día de pago</span>
           <span class="detail-row-value">${d.diaPago} de cada mes</span>
         </div>
         <div class="detail-row">
@@ -319,7 +321,7 @@ const DeudasView = {
         ${d.tipo === 'suscripcion' ? `
         <div class="detail-row">
           <span class="detail-row-label">${ICON_USERS} Miembros</span>
-          <span class="detail-row-value">${activosCount} de ${miembros.length} miembros</span>
+          <span class="detail-row-value">${plural(activosCount, 'activo', 'activos')}</span>
         </div>` : ''}
       </div>
 
@@ -358,8 +360,8 @@ const DeudasView = {
       ` : ''}
 
       <div class="detail-actions">
-        ${d.tipo === 'suscripcion' ? `<button class="btn secondary" id="detalle-ver-miembros">${ICON_USERS} Ver miembros</button>` : `<button class="btn secondary" id="detalle-borrar">${ICON_TRASH} Eliminar</button>`}
-        ${d.activa ? `<button class="btn ${pagadoEsteCiclo ? 'secondary' : ''}" ${pagadoEsteCiclo ? 'disabled' : ''} id="detalle-pagar">${ICON_CHECK} ${pagadoEsteCiclo ? 'Ya pagado este mes' : 'Marcar como pagado'}</button>` : ''}
+        <button class="btn secondary" id="detalle-borrar">${ICON_TRASH} Eliminar</button>
+        ${d.activa && !this.saldada(d) ? `<button class="btn ${pagadoEsteCiclo ? 'secondary' : ''}" ${pagadoEsteCiclo ? 'disabled' : ''} id="detalle-pagar">${ICON_CHECK} ${pagadoEsteCiclo ? 'Ya pagado este mes' : 'Marcar como pagado'}</button>` : ''}
       </div>
     `;
 
@@ -367,11 +369,8 @@ const DeudasView = {
     container.querySelector('#detalle-editar').onclick = () => this.openForm(d.id);
     const gestionarBtn = container.querySelector('#detalle-gestionar');
     if (gestionarBtn) gestionarBtn.onclick = () => this.openMiembros(d.id);
-    const verMiembrosBtn = container.querySelector('#detalle-ver-miembros');
-    if (verMiembrosBtn) verMiembrosBtn.onclick = () => this.openMiembros(d.id);
-    const borrarBtn = container.querySelector('#detalle-borrar');
-    if (borrarBtn) borrarBtn.onclick = () => {
-      UI.confirmAction('¿Eliminar esta deuda/suscripción?', () => {
+    container.querySelector('#detalle-borrar').onclick = () => {
+      UI.confirmAction(`¿Eliminar "${d.nombre}"? Se borra su historial de pagos${miembros.length ? ' y sus miembros' : ''}. Las transacciones ya registradas se conservan. Si solo quieres pausarla, edítala y desmarca "Activa".`, () => {
         Storage.remove('deudas', d.id);
         this.detalleId = null;
         this.render();
@@ -433,6 +432,9 @@ const DeudasView = {
       const f = new Date(p.fecha + 'T00:00:00');
       let idx = f.getFullYear() * 12 + f.getMonth();
       if (venc(idx) > p.fecha) idx--;
+      // Primer pago del historial, a 10 días o menos del próximo vencimiento: es un adelanto de ese
+      // (vence el 28 y se paga el 25), no un pago atrasado del mes anterior a llevar el registro.
+      if (!cubiertos.size && Math.round((new Date(venc(idx + 1) + 'T00:00:00') - f) / 86400000) <= 10) idx++;
       // Solo meses completos (15k con cuota de 10k = 1 mes); 1% de tolerancia por redondeos.
       const veces = cuota > 0 ? Math.max(1, Math.floor(p.monto / cuota + 0.01)) : 1;
       for (let n = 0; n < veces; n++) {
@@ -454,8 +456,25 @@ const DeudasView = {
     return cubiertos.has(this.ultimoVencimiento(diaPago)) || cubiertos.has(this.proximoPago(diaPago));
   },
 
+  // Deuda con un total que ya se pagó completo: no vuelve a vencer ni suma al mes.
+  saldada(d) {
+    return d.tipo === 'deuda' && d.montoTotal > 0 && (d.montoPagado || 0) >= d.montoTotal;
+  },
+
   pagadoEsteCiclo(deuda) {
-    return this.cicloCubierto(deuda.historialPagos, deuda.diaPago, this.cuotaDeuda(deuda));
+    return this.saldada(deuda) || this.cicloCubierto(deuda.historialPagos, deuda.diaPago, this.cuotaDeuda(deuda));
+  },
+
+  // Fecha que hay que atender: el vencimiento atrasado o, si está al día, el próximo sin cubrir.
+  vencimientoPendiente(d) {
+    if (this.estaAtrasado(d)) return this.ultimoVencimiento(d.diaPago);
+    const cubiertos = this.vencimientosCubiertos(d.historialPagos, d.diaPago, this.cuotaDeuda(d));
+    let prox = this.proximoPago(d.diaPago);
+    while (cubiertos.has(prox)) {
+      const f = new Date(prox + 'T00:00:00');
+      prox = dateToISOLocal(fechaDiaMes(f.getFullYear(), f.getMonth() + 1, d.diaPago));
+    }
+    return prox;
   },
 
   marcarPago(id) {
@@ -500,6 +519,7 @@ const DeudasView = {
         soloRegistroChk.addEventListener('change', () => {
           cuentaRow.style.display = soloRegistroChk.checked ? 'none' : '';
         });
+        UI.fijarSoloRegistro(soloRegistroChk, cuentaRow);
 
         root.querySelector('#cancel-btn').onclick = () => UI.closeModal();
         root.querySelector('#pago-deuda-form').onsubmit = (e) => {
@@ -507,7 +527,7 @@ const DeudasView = {
           if (!UI.guardSubmit(e)) return;
           const fd = new FormData(e.target);
           const monto = parseFloat(fd.get('monto'));
-          const soloRegistro = fd.get('soloRegistro') === 'on';
+          const soloRegistro = soloRegistroChk.checked;
           const cuentaId = soloRegistro ? null : fd.get('cuentaId');
           const fecha = fd.get('fecha') || todayISO();
           const cuenta = soloRegistro ? null : Storage.find('cuentas', cuentaId);
@@ -527,8 +547,7 @@ const DeudasView = {
               const fresca = Storage.find('deudas', deuda.id);
               const pendientes = fresca ? DeudasView.miembrosDe(fresca.id)
                 .filter(m => m.activo && !DeudasView.pagadoEsteCicloMiembro(m, fresca)) : [];
-              if (pendientes.length && !document.querySelector('#modal-root form')) {
-                UI.toast('¿También pagaron los miembros? Revisa y confirma los movimientos.');
+              if (pendientes.length && !document.querySelector('.modal')) {
                 DeudasView.openPagoMasivo(fresca.id, { fecha });
               }
             });
@@ -550,7 +569,7 @@ const DeudasView = {
     });
   },
 
-  checkReminders() {
+  checkReminders({ soloSistema } = {}) {
     const deudas = Storage.get('deudas').filter(d => d.activa && !this.pagadoEsteCiclo(d));
     deudas.forEach(d => {
       const vencido = this.estaAtrasado(d);
@@ -559,21 +578,17 @@ const DeudasView = {
       const umbral = d.recordatorioDias ?? 3;
 
       if (vencido) {
-        const titulo = `${d.nombre} — atrasado ${Math.abs(dias)} día(s)`;
-        App.sendBrowserNotif('Pago atrasado', `${titulo} — ${formatMoney(d.monto, d.moneda)}`);
+        App.sendBrowserNotif(`deuda-${d.id}`, 'Pago atrasado', `${d.nombre} — atrasado ${plural(-dias, 'día', 'días')} — ${formatMoney(d.monto, d.moneda)}`);
       } else if (dias !== null && dias >= 0 && dias <= umbral) {
-        const texto = dias === 0 ? 'hoy' : `en ${dias} día(s)`;
-        UI.toast(`"${d.nombre}" vence ${texto} — ${formatMoney(d.monto, d.moneda)}`, dias === 0 ? 'danger' : 'warn');
-        App.sendBrowserNotif('Pago próximo', `"${d.nombre}" vence ${texto} — ${formatMoney(d.monto, d.moneda)}`);
+        const texto = `"${d.nombre}" vence ${dias === 0 ? 'hoy' : `en ${plural(dias, 'día', 'días')}`} — ${formatMoney(d.monto, d.moneda)}`;
+        if (!soloSistema) UI.toast(texto, dias === 0 ? 'danger' : 'warn');
+        App.sendBrowserNotif(`deuda-${d.id}`, 'Pago próximo', texto);
       }
     });
 
-    const miembros = this.pendingMemberReminders();
-    miembros.forEach(r => {
-      if (r.vencido) {
-        App.sendBrowserNotif('Pago de miembro atrasado', `${r.miembro.nombre} — ${r.deuda.nombre}`);
-      }
-    });
+    // Un solo aviso con todos los miembros pendientes, para no llenar la pantalla del celular.
+    const pendientes = this.pendingMemberReminders().filter(r => r.vencido).map(r => `${r.miembro.nombre} (${r.deuda.nombre})`);
+    if (pendientes.length) App.sendBrowserNotif('miembros', 'Miembros con pago atrasado', pendientes.join(', '));
   },
 
   // Miembros activos que aún no han pagado este ciclo, cerca o después de la fecha de pago.
@@ -657,7 +672,7 @@ const DeudasView = {
         <div class="card" style="margin-bottom:10px;">
           <div class="section-header" style="margin-bottom:6px;">
             <div>
-              ${m.activo && !String(m.id).startsWith('tmp_') ? `<input type="checkbox" data-sel-miembro="${m.id}" ${pagadoEsteCiclo ? '' : 'checked'} style="margin-right:6px;">` : ''}
+              ${m.activo && !String(m.id).startsWith('tmp_') ? `<input type="checkbox" data-sel-miembro="${m.id}" aria-label="Seleccionar a ${escapeHtml(m.nombre)}" ${pagadoEsteCiclo ? '' : 'checked'} style="width:20px;height:20px;margin:0 8px 0 0;vertical-align:-4px;">` : ''}
               <strong>${escapeHtml(m.nombre)}</strong>
               ${!m.activo ? '<span class="pill tipo" style="margin-left:6px;">Inactivo</span>' : ''}
             </div>
@@ -688,17 +703,22 @@ const DeudasView = {
         root.querySelector('#cerrar-miembros').onclick = () => UI.closeModal();
         root.querySelector('#add-miembro').onclick = () => this.openMiembroForm(deudaId);
         const pagarSel = root.querySelector('#pagar-seleccionados');
-        if (pagarSel) pagarSel.onclick = () => {
-          const ids = [...root.querySelectorAll('[data-sel-miembro]:checked')].map(c => c.dataset.selMiembro);
-          if (!ids.length) { UI.toast('Selecciona al menos un miembro', 'warn'); return; }
-          this.openPagoMasivo(deudaId, { preseleccion: ids, alCerrar: () => { UI.closeModal(); this.openMiembros(deudaId); } });
+        const elegidos = () => [...root.querySelectorAll('[data-sel-miembro]:checked')].map(c => c.dataset.selMiembro);
+        const contar = () => {
+          const n = elegidos().length;
+          pagarSel.disabled = !n;
+          pagarSel.textContent = n ? `Marcar ${n} como ${n === 1 ? 'pagado' : 'pagados'}` : 'Selecciona quiénes pagaron';
         };
+        if (pagarSel) {
+          contar();
+          root.querySelectorAll('[data-sel-miembro]').forEach(c => { c.onchange = contar; });
+          pagarSel.onclick = () => this.openPagoMasivo(deudaId, { preseleccion: elegidos(), alCerrar: () => this.openMiembros(deudaId) });
+        }
         root.querySelectorAll('[data-editar-miembro]').forEach(b => b.onclick = () => this.openMiembroForm(deudaId, b.dataset.editarMiembro));
         root.querySelectorAll('[data-pagar-miembro]').forEach(b => b.onclick = () => this.openPagoMiembro(b.dataset.pagarMiembro));
         root.querySelectorAll('[data-borrar-miembro]').forEach(b => b.onclick = () => {
           UI.confirmAction('¿Eliminar este miembro? Se conservará el historial de transacciones ya creadas.', () => {
             Storage.remove('miembros', b.dataset.borrarMiembro);
-            UI.closeModal();
             DeudasView.render();
             DeudasView.openMiembros(deudaId);
           });
@@ -729,10 +749,10 @@ const DeudasView = {
       <form id="pago-masivo-form">
         <p class="text-dim mt-0">Marca quiénes pagaron. Puedes ajustar el monto de cada uno.</p>
         ${candidatos.map(m => `
-          <div class="form-row" style="display:flex;align-items:center;gap:10px;">
+          <div class="form-row fila-miembro">
             <input type="checkbox" name="sel" value="${m.id}" id="pmas-${m.id}" ${marcados.has(String(m.id)) ? 'checked' : ''}>
-            <label for="pmas-${m.id}" style="margin:0;flex:1;">${escapeHtml(m.nombre)}${pendientes.has(String(m.id)) ? '' : ' <span class="pill pos">al día</span>'}</label>
-            <div style="width:140px;">${UI.moneyInputHTML('monto_' + m.id, Math.round(this.montoSugeridoMiembro(m, deuda)), { chips: [] })}</div>
+            <label for="pmas-${m.id}">${escapeHtml(m.nombre)}${pendientes.has(String(m.id)) ? '' : ' <span class="pill pos">al día</span>'}</label>
+            ${UI.moneyInputHTML('monto_' + m.id, Math.round(this.montoSugeridoMiembro(m, deuda)), { chips: [], etiqueta: `Monto de ${m.nombre}` })}
           </div>`).join('')}
         <div class="form-row checkbox-row">
           <input type="checkbox" name="soloRegistro" id="pmas-solo" ${cuentaOpts.length ? '' : 'checked disabled'}>
@@ -791,10 +811,9 @@ const DeudasView = {
           e.preventDefault();
           const { items, soloRegistro, cuenta, fecha: f } = leer();
           if (!items.length || items.some(i => i.monto <= 0)) return;
-          if (!soloRegistro && !cuenta) { UI.toast('Elige una cuenta', 'warn'); return; }
           if (!UI.guardSubmit(e)) return;
           UI.closeModal();
-          UI.toast(`Registrando ${items.length} pago(s)...`);
+          UI.toast(`Registrando ${plural(items.length, 'pago', 'pagos')}...`);
 
           // En serie: así un fallo no deja los demás a medias y se sabe exactamente cuál falló.
           const fallidos = [];
@@ -811,7 +830,7 @@ const DeudasView = {
           TransaccionesView.render();
           if (typeof DashboardView !== 'undefined') DashboardView.render();
           if (fallidos.length) UI.toast('No se registraron: ' + fallidos.join(', '), 'danger');
-          else UI.toast(`${items.length} pago(s) de miembros registrados`);
+          else UI.toast(plural(items.length, 'pago de miembro registrado', 'pagos de miembros registrados'));
         };
       }
     });
@@ -923,13 +942,14 @@ const DeudasView = {
         soloRegistroChk.addEventListener('change', () => {
           cuentaRow.style.display = soloRegistroChk.checked ? 'none' : '';
         });
+        UI.fijarSoloRegistro(soloRegistroChk, cuentaRow);
 
         root.querySelector('#pago-miembro-form').onsubmit = (e) => {
           e.preventDefault();
           if (!UI.guardSubmit(e)) return;
           const fd = new FormData(e.target);
           const monto = parseFloat(fd.get('monto'));
-          const soloRegistro = fd.get('soloRegistro') === 'on';
+          const soloRegistro = soloRegistroChk.checked;
           const cuentaId = soloRegistro ? null : fd.get('cuentaId');
           const fecha = fd.get('fecha') || todayISO();
           const cuenta = soloRegistro ? null : Storage.find('cuentas', cuentaId);
@@ -969,11 +989,11 @@ const DeudasView = {
   openForm(id, tipoDefault) {
     const deuda = id ? Storage.find('deudas', id) : null;
     const tipoInicial = deuda?.tipo || tipoDefault || 'suscripcion';
-    UI.openModal(deuda ? 'Editar deuda/suscripción' : 'Nueva deuda/suscripción', `
+    UI.openModal(`${deuda ? 'Editar' : 'Nueva'} ${tipoInicial === 'deuda' ? 'deuda' : 'suscripción'}`, `
       <form id="deuda-form">
         <div class="form-row">
           <label>Nombre</label>
-          <input type="text" name="nombre" required value="${escapeHtml(deuda?.nombre || '')}" placeholder="Ej: Netflix, Tarjeta de crédito">
+          <input type="text" name="nombre" required value="${escapeHtml(deuda?.nombre || '')}" placeholder="Ej: Netflix, cuota de la moto">
         </div>
         <div class="form-row inline">
           <div>
@@ -1004,12 +1024,12 @@ const DeudasView = {
           ${UI.moneyInputHTML('monto', deuda?.monto ?? '', { id: 'monto-mensual', required: true })}
         </div>
         <div class="form-row">
-          <label>Día de pago (1-28)</label>
-          <input type="number" name="diaPago" min="1" max="28" required value="${deuda?.diaPago ?? 1}">
+          <label>Día de pago (1-31; en meses cortos cuenta el último día)</label>
+          <input type="number" name="diaPago" min="1" max="31" required value="${deuda?.diaPago ?? 1}">
         </div>
-        <div class="form-row">
-          <label>Monto total adeudado (opcional — solo si es una deuda con un total a pagar)</label>
-          ${UI.moneyInputHTML('montoTotal', deuda?.montoTotal ?? '', { placeholder: 'Ej: tarjeta de crédito' })}
+        <div class="form-row" id="monto-total-row" style="display:${tipoInicial === 'deuda' ? '' : 'none'};">
+          <label>Monto total adeudado (opcional)</label>
+          ${UI.moneyInputHTML('montoTotal', deuda?.montoTotal ?? '')}
         </div>
         <div class="form-row">
           <label>Avisar con cuántos días de anticipación</label>
@@ -1045,6 +1065,7 @@ const DeudasView = {
         const categoriaRow = root.querySelector('#categoria-row');
         tipoHidden.addEventListener('change', () => {
           categoriaRow.style.display = tipoHidden.value === 'suscripcion' ? '' : 'none';
+          root.querySelector('#monto-total-row').style.display = tipoHidden.value === 'deuda' ? '' : 'none';
         });
 
         root.querySelector('#cancel-btn').onclick = () => UI.closeModal();

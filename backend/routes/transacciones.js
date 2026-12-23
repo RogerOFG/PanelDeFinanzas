@@ -1,6 +1,6 @@
-const express = require('express');
 const pool = require('../db');
-const router = express.Router();
+const { crearRouter, responderError, exigirMonto } = require('../util');
+const router = crearRouter();
 
 const SELECT_FIELDS = 'id, cuenta_id AS "cuentaId", cuenta_destino_id AS "cuentaDestinoId", tipo, monto, categoria, descripcion, fecha::date::text AS fecha';
 
@@ -39,11 +39,13 @@ router.post('/', async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    exigirMonto(monto);
 
-    const cuenta = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaId, req.usuario.id]);
+    const cuenta = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaId || null, req.usuario.id]);
     if (!cuenta.rows[0]) throw new Error('Cuenta no encontrada');
     if (tipo === 'transferencia') {
-      const destino = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaDestinoId, req.usuario.id]);
+      if (String(cuentaId) === String(cuentaDestinoId)) throw new Error('La cuenta destino debe ser distinta');
+      const destino = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaDestinoId || null, req.usuario.id]);
       if (!destino.rows[0]) throw new Error('Cuenta destino no encontrada');
     }
 
@@ -53,31 +55,39 @@ router.post('/', async (req, res) => {
       `INSERT INTO transacciones (usuario_id, cuenta_id, cuenta_destino_id, tipo, monto, categoria, descripcion, fecha)
        VALUES ($1,$2,$3,$4,$5,$6,$7, COALESCE($8, CURRENT_DATE))
        RETURNING ${SELECT_FIELDS};`,
-      [req.usuario.id, cuentaId, cuentaDestinoId || null, tipo, monto, categoria || null, descripcion || null, fecha || null]
+      [req.usuario.id, cuentaId, tipo === 'transferencia' ? cuentaDestinoId : null, tipo, monto, categoria || null, descripcion || null, fecha || null]
     );
 
     await client.query('COMMIT');
     res.status(201).json(rows[0]);
   } catch (e) {
     await client.query('ROLLBACK');
-    res.status(400).json({ error: e.message });
+    responderError(res, e);
   } finally {
     client.release();
   }
 });
 
 router.put('/:id', async (req, res) => {
-  const { cuentaId, cuentaDestinoId, tipo, monto, categoria, descripcion, fecha } = req.body;
+  const { tipo, monto, categoria, descripcion, fecha } = req.body;
+  const cuentaId = req.body.cuentaId || null;
+  const cuentaDestinoId = tipo === 'transferencia' ? (req.body.cuentaDestinoId || null) : null;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    exigirMonto(monto);
 
-    const existing = await client.query(`SELECT * FROM transacciones WHERE id=$1 AND usuario_id=$2;`, [req.params.id, req.usuario.id]);
+    const existing = await client.query(`SELECT * FROM transacciones WHERE id=$1 AND usuario_id=$2 FOR UPDATE;`, [req.params.id, req.usuario.id]);
     if (!existing.rows[0]) throw new Error('Transacción no encontrada');
+    const previa = existing.rows[0];
 
-    const cuenta = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaId, req.usuario.id]);
-    if (!cuenta.rows[0]) throw new Error('Cuenta no encontrada');
-    if (tipo === 'transferencia') {
+    // Un movimiento cuya cuenta fue eliminada puede seguir sin cuenta: no mueve ningún saldo.
+    if (cuentaId || previa.cuenta_id) {
+      const cuenta = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaId, req.usuario.id]);
+      if (!cuenta.rows[0]) throw new Error('Cuenta no encontrada');
+    }
+    if (tipo === 'transferencia' && (cuentaDestinoId || previa.tipo !== 'transferencia' || previa.cuenta_destino_id)) {
+      if (String(cuentaId) === String(cuentaDestinoId)) throw new Error('La cuenta destino debe ser distinta');
       const destino = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaDestinoId, req.usuario.id]);
       if (!destino.rows[0]) throw new Error('Cuenta destino no encontrada');
     }
@@ -113,12 +123,17 @@ router.put('/:id', async (req, res) => {
       );
     }
     await client.query(`UPDATE pagos_tarjeta SET fecha=$1, monto=$2 WHERE transaccion_id=$3;`, [nuevaFecha, monto, req.params.id]);
+    // Si es el movimiento original de un préstamo, el préstamo sigue el nuevo monto y la nueva cuenta.
+    await client.query(
+      `UPDATE prestamos SET cuenta_id=$1, monto = monto + $2, completado = monto_pagado >= monto + $2 WHERE transaccion_id=$3 AND usuario_id=$4;`,
+      [cuentaId, diff, req.params.id, req.usuario.id]
+    );
 
     await client.query('COMMIT');
     res.json(rows[0]);
   } catch (e) {
     await client.query('ROLLBACK');
-    res.status(400).json({ error: e.message });
+    responderError(res, e);
   } finally {
     client.release();
   }
@@ -135,6 +150,8 @@ router.delete('/:id', async (req, res) => {
 
     const txId = req.params.id;
     const uid = req.usuario.id;
+    // Sin su movimiento original, el préstamo queda como solo registro: borrarlo ya no debe devolver dinero.
+    await client.query(`UPDATE prestamos SET cuenta_id=NULL, transaccion_id=NULL, solo_registro=true WHERE transaccion_id=$1 AND usuario_id=$2;`, [txId, uid]);
     const dp = await client.query(`DELETE FROM deuda_pagos WHERE transaccion_id=$1 RETURNING deuda_id, monto;`, [txId]);
     for (const r of dp.rows) {
       await client.query(`UPDATE deudas SET monto_pagado = monto_pagado - $1 WHERE id=$2 AND usuario_id=$3;`, [r.monto, r.deuda_id, uid]);
@@ -159,7 +176,7 @@ router.delete('/:id', async (req, res) => {
     res.status(204).end();
   } catch (e) {
     await client.query('ROLLBACK');
-    res.status(400).json({ error: e.message });
+    responderError(res, e);
   } finally {
     client.release();
   }

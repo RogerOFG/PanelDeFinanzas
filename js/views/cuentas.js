@@ -1,170 +1,138 @@
 const CuentasView = {
-  renderSkeleton() {
-    const container = document.getElementById('view-cuentas');
-    const card = `
-      <div class="account-card">
-        <div class="actions">
-          <div class="skeleton" style="width:28px;height:28px;border-radius:8px;"></div>
-          <div class="skeleton" style="width:28px;height:28px;border-radius:8px;"></div>
-        </div>
-        <div class="skeleton" style="width:30px;height:30px;border-radius:9px;margin-bottom:10px;"></div>
-        <div class="skeleton skeleton-line" style="width:56px;height:18px;border-radius:999px;display:inline-block;margin-right:6px;"></div>
-        <div class="skeleton skeleton-line" style="width:96px;height:18px;border-radius:999px;display:inline-block;"></div>
-        <div class="skeleton skeleton-line xl" style="width:65%;margin-top:10px;margin-bottom:8px;"></div>
-        <div class="skeleton skeleton-line" style="width:45%;"></div>
-      </div>`;
-    container.innerHTML = `
-      <div class="section-header">
-        <div class="skeleton skeleton-line" style="width:140px;"></div>
-        <div class="skeleton" style="width:130px;height:40px;border-radius:10px;"></div>
-      </div>
-      <div class="grid cols-1">${card}${card}${card}</div>
-    `;
+  icono(c) {
+    const color = ACCOUNT_TIPO_COLOR[c.tipo] || 'var(--accent)';
+    return `<div class="account-mini-icon" style="background:color-mix(in srgb, ${color} 15%, transparent);color:${color};">${ICON_ACCOUNT_TIPO[c.tipo] || ICON_ACCOUNT_TIPO.banco}</div>`;
   },
 
-  render() {
-    const cuentas = Storage.get('cuentas');
-    const container = document.getElementById('view-cuentas');
+  etiquetas(c) {
+    return `<span class="pill ${c.moneda === 'USD' ? 'usd' : 'cop'}">${c.moneda}</span> <span class="pill tipo">${TIPO_CUENTA_LABELS[c.tipo] || escapeHtml(c.tipo)}</span>`;
+  },
 
-    if (cuentas.length === 0) {
-      container.innerHTML = `
+  lista(el) {
+    const cuentas = Storage.get('cuentas');
+    if (!cuentas.length) {
+      el.innerHTML = `
         <div class="empty-state card">
           <p>Aún no tienes cuentas registradas.</p>
-          <button class="btn" id="add-cuenta-empty">+ Crear primera cuenta</button>
+          <button class="btn" data-nueva>+ Crear primera cuenta</button>
         </div>`;
-      container.querySelector('#add-cuenta-empty').onclick = () => CuentasView.openForm();
-      return;
+    } else {
+      el.innerHTML = `
+        <div class="section-header">
+          <div class="text-dim">${plural(cuentas.length, 'cuenta registrada', 'cuentas registradas')}</div>
+          <button class="btn" data-nueva>+ Nueva cuenta</button>
+        </div>
+        <div class="grid cols-1">${cuentas.map(c => `
+          <a class="account-card" href="#/cuentas/${c.id}">
+            <div class="account-card-top">
+              ${this.icono(c)}
+              <div class="account-card-nombre">${escapeHtml(c.nombre)}</div>
+              <span class="fila-chevron">${ICON_CHEVRON}</span>
+            </div>
+            <div class="balance">${contador(c.saldo, c.moneda)}</div>
+            <div>${this.etiquetas(c)}</div>
+            ${c.titular ? `<div class="stat-sub">Titular: ${escapeHtml(c.titular)}</div>` : ''}
+          </a>`).join('')}</div>`;
     }
+    el.querySelector('[data-nueva]').onclick = () => this.openForm();
+  },
 
-    const cards = cuentas.map(c => `
-      <div class="account-card">
-        <div class="actions">
-          <button class="btn icon small secondary" data-edit="${c.id}" title="Editar">${ICON_EDIT}</button>
-          <button class="btn icon small danger" data-del="${c.id}" title="Eliminar">${ICON_TRASH}</button>
+  detalle(el, id) {
+    const c = Storage.find('cuentas', id);
+    if (!c) return false;
+    const suyos = TransaccionesView.recientes().filter(t => TransaccionesView.esDeCuenta(t, c.id));
+
+    el.innerHTML = `
+      <div class="detail-header-card">
+        <div style="flex:1;min-width:0;">
+          <div class="detail-header-name">${escapeHtml(c.nombre)}</div>
+          <div class="detail-header-price">${contador(c.saldo, c.moneda)}</div>
+          <div>${this.etiquetas(c)}</div>
+          ${c.titular ? `<div class="stat-sub">Titular: ${escapeHtml(c.titular)}</div>` : ''}
         </div>
-        <div style="display: flex; align-items: center; gap: 4px; margin-bottom: 14px;">
-          <span class="pill ${c.moneda === 'USD' ? 'usd' : 'cop'}">${c.moneda}</span>
-          <span class="pill tipo">${TIPO_CUENTA_LABELS[c.tipo] || c.tipo}</span>
-        </div>
-        <div class="account-mini-icon-container">
-          <div class="account-mini-icon" style="background:color-mix(in srgb, ${ACCOUNT_TIPO_COLOR[c.tipo]} 15%, transparent);color:${ACCOUNT_TIPO_COLOR[c.tipo]};margin-bottom:0px;">${ICON_ACCOUNT_TIPO[c.tipo] || ICON_ACCOUNT_TIPO.banco}</div>
-          <div class="text-dim" style="font-size:16px;font-weight:600;">${escapeHtml(c.nombre)}</div>
-        </div>
-        <div class="balance" data-count="${c.saldo}" data-count-currency="${c.moneda}">${formatMoney(0, c.moneda)}</div>
-        ${c.titular ? `<div class="text-dim" style="font-size:12px;margin-top:4px;">Titular: ${escapeHtml(c.titular)}</div>` : ''}
-        ${c.notas ? `<div class="text-dim" style="font-size:12px;margin-top:6px;">${escapeHtml(c.notas)}</div>` : ''}
+        <button class="icon-btn" data-editar aria-label="Editar cuenta">${ICON_EDIT}</button>
       </div>
-    `).join('');
 
-    container.innerHTML = `
+      <div class="quick-actions seccion">
+        <button class="quick-action send" data-nuevo="gasto">${ICON_TIPO.gasto}Gasto</button>
+        <button class="quick-action add" data-nuevo="ingreso">${ICON_TIPO.ingreso}Ingreso</button>
+        <button class="quick-action" data-nuevo="transferencia">${ICON_TIPO.transferencia}Transferir</button>
+      </div>
+
+      ${UI.notas(c.notas)}
+
       <div class="section-header">
-        <div class="text-dim">${plural(cuentas.length, 'cuenta registrada', 'cuentas registradas')}</div>
-        <button class="btn" id="add-cuenta">+ Nueva cuenta</button>
+        <span class="section-title">Movimientos de esta cuenta</span>
+        ${suyos.length > 15 ? `<button class="link-btn" data-todos>Ver los ${FMT_ENTERO.format(suyos.length)}</button>` : ''}
       </div>
-      <div class="grid cols-1">${cards}</div>
+      <div class="tx-list seccion">${suyos.slice(0, 15).map(t => UI.filaTx(t, c.id)).join('') || '<div class="empty-state">Sin movimientos aún.</div>'}</div>
+
+      <button class="btn secondary ancho" data-borrar>${ICON_TRASH} Eliminar cuenta</button>
     `;
 
-    container.querySelector('#add-cuenta').onclick = () => CuentasView.openForm();
-    container.querySelectorAll('[data-edit]').forEach(btn => {
-      btn.onclick = () => CuentasView.openForm(btn.dataset.edit);
-    });
-    container.querySelectorAll('[data-del]').forEach(btn => {
-      btn.onclick = () => {
-        const id = btn.dataset.del;
-        const usada = Storage.get('transacciones').some(t => String(t.cuentaId) === String(id) || String(t.cuentaDestinoId) === String(id));
-        const msg = usada
-          ? '¿Eliminar esta cuenta? Sus movimientos se conservan en el historial, pero quedan marcados como "Cuenta eliminada".'
-          : '¿Eliminar esta cuenta?';
-        UI.confirmAction(msg, () => {
-          Storage.remove('cuentas', id);
-          CuentasView.render();
-          UI.toast('Cuenta eliminada');
-        });
-      };
-    });
-
-    animateCounters(container);
+    el.querySelector('[data-editar]').onclick = () => this.openForm(c.id);
+    el.querySelectorAll('[data-nuevo]').forEach(b => { b.onclick = () => TransaccionesView.openForm(null, { tipo: b.dataset.nuevo, cuentaId: c.id }); });
+    const todos = el.querySelector('[data-todos]');
+    if (todos) todos.onclick = () => { TransaccionesView.filtro = { cuentaId: String(c.id), tipo: '', categoria: '' }; App.ir('/transacciones'); };
+    el.querySelector('[data-borrar]').onclick = () => UI.confirmAction(
+      `¿Eliminar "${c.nombre}"? Su saldo de ${formatMoney(c.saldo, c.moneda)} deja de contar en tu patrimonio.${suyos.length ? ' Sus movimientos se conservan, marcados como "Cuenta eliminada".' : ''}`,
+      async () => {
+        await Storage.enviar('DELETE', `/cuentas/${c.id}`);
+        return { aviso: 'Cuenta eliminada', volver: true };
+      });
   },
 
   openForm(id) {
     const cuenta = id ? Storage.find('cuentas', id) : null;
-    UI.openModal(cuenta ? 'Editar cuenta' : 'Nueva cuenta', `
-      <form id="cuenta-form">
-        <div class="form-row">
-          <label>Nombre</label>
-          <input type="text" name="nombre" required value="${escapeHtml(cuenta?.nombre || '')}" placeholder="Ej: Nequi, Ahorros Bancolombia, Acciones DIAN">
+    // Con movimientos, cambiar de moneda convertiría pesos en dólares sin cambiar la cifra.
+    const usada = !!cuenta && Storage.get('transacciones').some(t => TransaccionesView.esDeCuenta(t, cuenta.id));
+    UI.formulario(cuenta ? 'Editar cuenta' : 'Nueva cuenta', `
+      <div class="form-row">
+        <label>Nombre</label>
+        <input type="text" name="nombre" required value="${escapeHtml(cuenta?.nombre || '')}" placeholder="Ej: Nequi, Ahorros Bancolombia, Hapi">
+      </div>
+      <div class="form-row inline">
+        <div>
+          <label>Tipo de cuenta</label>
+          ${UI.selectHTML('tipo', Object.entries(TIPO_CUENTA_LABELS).map(([value, label]) => ({ value, label })), cuenta?.tipo || 'efectivo')}
         </div>
-        <div class="form-row inline">
-          <div>
-            <label>Tipo de cuenta</label>
-            ${UI.selectHTML('tipo', [
-              { value: 'efectivo', label: 'Efectivo' },
-              { value: 'banco', label: 'Cuenta bancaria' },
-              { value: 'inversion', label: 'Inversión' },
-              { value: 'terceros', label: 'Cuenta de terceros' }
-            ], cuenta?.tipo || 'efectivo')}
-          </div>
-          <div>
-            <label>Moneda</label>
-            ${UI.selectHTML('moneda', [
-              { value: 'COP', label: 'COP (Pesos)' },
-              { value: 'USD', label: 'USD (Dólares)' }
-            ], cuenta?.moneda || 'COP')}
-          </div>
+        <div>
+          <label>Moneda</label>
+          ${UI.selectHTML('moneda', [{ value: 'COP', label: 'COP (Pesos)' }, { value: 'USD', label: 'USD (Dólares)' }], cuenta?.moneda || 'COP', { bloqueado: usada })}
         </div>
-        <div class="form-row">
-          <label>Saldo actual</label>
-          ${UI.moneyInputHTML('saldo', cuenta?.saldo ?? 0)}
-        </div>
-        <div class="form-row">
-          <label>Titular (si no es a tu nombre)</label>
-          <input type="text" name="titular" value="${escapeHtml(cuenta?.titular || '')}" placeholder="Ej: dinero de mamá, cuenta de socio">
-        </div>
-        <div class="form-row">
-          <label>Notas</label>
-          <textarea name="notas" rows="2">${escapeHtml(cuenta?.notas || '')}</textarea>
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn secondary" id="cancel-btn">Cancelar</button>
-          <button type="submit" class="btn">${cuenta ? 'Guardar' : 'Crear'}</button>
-        </div>
-      </form>
+      </div>
+      ${usada ? '<p class="nota">La moneda no se puede cambiar porque la cuenta ya tiene movimientos.</p>' : ''}
+      <div class="form-row">
+        <label>Saldo actual</label>
+        ${UI.moneyInputHTML('saldo', cuenta?.saldo ?? 0, { moneda: cuenta?.moneda })}
+      </div>
+      <div class="form-row">
+        <label>Titular (si no es a tu nombre)</label>
+        <input type="text" name="titular" value="${escapeHtml(cuenta?.titular || '')}" placeholder="Ej: Mamá">
+      </div>
+      <div class="form-row">
+        <label>Notas</label>
+        <textarea name="notas" rows="2">${escapeHtml(cuenta?.notas || '')}</textarea>
+      </div>
     `, {
-      onMount: (root) => {
-        UI.initSelects(root);
-        UI.initMoneyInputs(root);
-        root.querySelector('#cancel-btn').onclick = () => UI.closeModal();
-        root.querySelector('#cuenta-form').onsubmit = (e) => {
-          e.preventDefault();
-          if (!UI.guardSubmit(e)) return;
-          const fd = new FormData(e.target);
-          const data = {
-            nombre: fd.get('nombre').trim(),
-            tipo: fd.get('tipo'),
-            moneda: fd.get('moneda'),
-            saldo: parseFloat(fd.get('saldo')) || 0,
-            titular: fd.get('titular').trim(),
-            notas: fd.get('notas').trim()
-          };
-          if (cuenta) {
-            data.saldoEditado = data.saldo !== (Number(cuenta.saldo) || 0);
-            if (!data.saldoEditado) delete data.saldo;
-            Storage.update('cuentas', cuenta.id, data, null, async () => {
-              await Storage.initFromServer();
-              CuentasView.render();
-              if (typeof TransaccionesView !== 'undefined') TransaccionesView.render();
-              if (typeof DashboardView !== 'undefined') DashboardView.render();
-            });
-            UI.toast('Cuenta actualizada');
-          } else {
-            data.creada = todayISO();
-            Storage.insert('cuentas', data);
-            UI.toast('Cuenta creada');
-          }
-          UI.closeModal();
-          CuentasView.render();
-          if (typeof DashboardView !== 'undefined') DashboardView.render();
+      boton: cuenta ? 'Guardar' : 'Crear',
+      guardar: async (fd) => {
+        const saldo = parseFloat(fd.get('saldo')) || 0;
+        const data = {
+          nombre: fd.get('nombre').trim(),
+          tipo: fd.get('tipo'),
+          moneda: fd.get('moneda'),
+          saldo,
+          titular: fd.get('titular').trim(),
+          notas: fd.get('notas').trim()
         };
+        if (cuenta) {
+          // Solo si lo cambió: el saldo pudo moverse mientras tenía el formulario abierto.
+          await Storage.enviar('PUT', `/cuentas/${cuenta.id}`, { ...data, saldoEditado: saldo !== Number(cuenta.saldo) });
+          return { aviso: 'Cuenta actualizada' };
+        }
+        const creada = await Storage.enviar('POST', '/cuentas', data);
+        return { aviso: 'Cuenta creada', ir: `/cuentas/${creada.id}` };
       }
     });
   }

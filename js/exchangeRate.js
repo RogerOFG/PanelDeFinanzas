@@ -22,8 +22,7 @@ const ExchangeRate = {
       if (!cop || isNaN(cop)) throw new Error('TRM no encontrada en la respuesta');
 
       Storage.setConfig({ tasaCambio: cop, tasaCambioActualizada: new Date().toISOString() });
-      if (typeof DashboardView !== 'undefined') DashboardView.render();
-      if (typeof AjustesView !== 'undefined' && App.currentView === 'ajustes') AjustesView.render();
+      App.redibujar();
       return cop;
     } catch (e) {
       console.warn('No se pudo actualizar la tasa de cambio automáticamente:', e);

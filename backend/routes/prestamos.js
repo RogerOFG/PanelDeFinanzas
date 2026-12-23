@@ -1,8 +1,7 @@
 const pool = require('../db');
-const { crearRouter, responderError, exigirMonto, hoyBogota } = require('../util');
+const { crearRouter, responderError, exigirMonto, exigirCuenta, registrarMovimiento, noEncontrado, hoyBogota } = require('../util');
+const { enTransaccion } = pool;
 const router = crearRouter();
-
-const noEncontrado = () => Object.assign(new Error('Préstamo no encontrado'), { status: 404 });
 
 // Cuenta del movimiento original del préstamo: enlazada o, solo para préstamos anteriores a ese
 // enlace (solo_registro NULL), búsqueda por descripción entre movimientos que no sean de otro préstamo.
@@ -21,26 +20,12 @@ async function cuentaOriginal(client, p, usuarioId) {
   return r.rows[0]?.cuenta_id || null;
 }
 
-// Mueve el saldo y deja la transacción correspondiente; devuelve su id.
-async function mover(client, usuarioId, cuentaId, { entra, monto, descripcion, fecha }) {
-  const tx = await client.query(
-    `INSERT INTO transacciones (usuario_id, cuenta_id, tipo, monto, categoria, descripcion, fecha)
-     VALUES ($1,$2,$3,$4,'prestamos',$5,$6::date) RETURNING id;`,
-    [usuarioId, cuentaId, entra ? 'ingreso' : 'gasto', monto, descripcion, fecha || hoyBogota()]
-  );
-  await client.query(`UPDATE cuentas SET saldo = saldo ${entra ? '+' : '-'} $1 WHERE id=$2;`, [monto, cuentaId]);
-  return tx.rows[0].id;
-}
-
-async function exigirCuenta(client, cuentaId, usuarioId) {
-  const cuenta = await client.query(`SELECT id FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaId || null, usuarioId]);
-  if (!cuenta.rows[0]) throw new Error('Cuenta no encontrada');
-}
+const mover = (client, usuarioId, cuentaId, datos) => registrarMovimiento(client, usuarioId, { ...datos, cuentaId, categoria: 'prestamos' });
 
 const SELECT_FIELDS = `id, tipo, contraparte, moneda, monto, monto_pagado AS "montoPagado",
-  fecha, fecha_limite AS "fechaLimite", notas, completado`;
+  fecha, fecha_limite AS "fechaLimite", notas, completado, cuenta_id AS "cuentaId", transaccion_id AS "transaccionId", solo_registro AS "soloRegistro"`;
 
-const PAGOS = `COALESCE((SELECT json_agg(json_build_object('monto', x.monto, 'fecha', x.fecha::date::text) ORDER BY x.fecha)
+const PAGOS = `COALESCE((SELECT json_agg(json_build_object('id', x.id, 'monto', x.monto, 'fecha', x.fecha::date::text, 'transaccionId', x.transaccion_id) ORDER BY x.fecha, x.id)
   FROM prestamo_pagos x WHERE x.prestamo_id = prestamos.id), '[]') AS pagos`;
 
 router.get('/', async (req, res) => {
@@ -69,7 +54,7 @@ router.post('/', async (req, res) => {
     const id = rows[0].id;
 
     if (!soloRegistro) {
-      await exigirCuenta(client, cuentaId, uid);
+      await exigirCuenta(client, cuentaId, uid, moneda);
       // dado → yo presté → sale de mi cuenta; recibido → me prestaron → entra a mi cuenta
       const esDado = tipo === 'dado';
       const txId = await mover(client, uid, cuentaId, {
@@ -106,13 +91,14 @@ router.put('/:id', async (req, res) => {
     exigirMonto(monto);
 
     const prev = await client.query(`SELECT * FROM prestamos WHERE id=$1 AND usuario_id=$2 FOR UPDATE;`, [req.params.id, req.usuario.id]);
-    if (!prev.rows[0]) throw noEncontrado();
+    if (!prev.rows[0]) throw noEncontrado('Préstamo no encontrado');
 
     const p = prev.rows[0];
     if (tipo && tipo !== p.tipo) {
       const np = await client.query(`SELECT 1 FROM prestamo_pagos WHERE prestamo_id=$1 LIMIT 1;`, [p.id]);
       if (np.rows[0] || p.transaccion_id || p.cuenta_id) throw new Error('No se puede cambiar el tipo de un préstamo con pagos o movimiento asociado');
     }
+    if (moneda !== p.moneda && (p.transaccion_id || p.cuenta_id)) throw new Error('No se puede cambiar la moneda de un préstamo que ya movió una cuenta');
 
     const diff = parseFloat(monto) - parseFloat(p.monto);
     if (diff !== 0) {
@@ -150,13 +136,13 @@ router.post('/:id/pago', async (req, res) => {
     exigirMonto(monto);
 
     const prestamo = await client.query(`SELECT * FROM prestamos WHERE id=$1 AND usuario_id=$2 FOR UPDATE;`, [req.params.id, req.usuario.id]);
-    if (!prestamo.rows[0]) throw noEncontrado();
+    if (!prestamo.rows[0]) throw noEncontrado('Préstamo no encontrado');
     const p = prestamo.rows[0];
     const dia = fecha || hoyBogota();
 
     let transaccionId = null;
     if (!soloRegistro) {
-      await exigirCuenta(client, cuentaId, req.usuario.id);
+      await exigirCuenta(client, cuentaId, req.usuario.id, p.moneda);
       // dado → me devuelven → ingreso; recibido → yo pago → gasto
       transaccionId = await mover(client, req.usuario.id, cuentaId, {
         entra: p.tipo === 'dado', monto, fecha: dia, descripcion: `Abono de préstamo — ${p.contraparte}`
@@ -184,13 +170,30 @@ router.post('/:id/pago', async (req, res) => {
   }
 });
 
+// Deshace un abono que solo quedó como registro; los demás se deshacen al eliminar su transacción.
+router.delete('/pagos/:id', async (req, res) => {
+  await enTransaccion(async (client) => {
+    const { rows } = await client.query(
+      `DELETE FROM prestamo_pagos x USING prestamos p WHERE x.id=$1 AND x.transaccion_id IS NULL
+         AND p.id = x.prestamo_id AND p.usuario_id=$2 RETURNING x.prestamo_id, x.monto;`,
+      [req.params.id, req.usuario.id]
+    );
+    if (!rows[0]) throw noEncontrado('Pago no encontrado');
+    await client.query(
+      `UPDATE prestamos SET monto_pagado = monto_pagado - $1, completado = (monto_pagado - $1) >= monto WHERE id=$2;`,
+      [rows[0].monto, rows[0].prestamo_id]
+    );
+  });
+  res.status(204).end();
+});
+
 router.delete('/:id', async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
 
     const prestamo = await client.query(`SELECT * FROM prestamos WHERE id=$1 AND usuario_id=$2 FOR UPDATE;`, [req.params.id, req.usuario.id]);
-    if (!prestamo.rows[0]) throw noEncontrado();
+    if (!prestamo.rows[0]) throw noEncontrado('Préstamo no encontrado');
 
     const p = prestamo.rows[0];
     const pendiente = Math.max(0, parseFloat(p.monto) - parseFloat(p.monto_pagado));

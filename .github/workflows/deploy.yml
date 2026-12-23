@@ -36,6 +36,9 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
 
+            # nginx publica esta misma carpeta: solo este usuario debe poder leer las claves.
+            chmod 600 backend/.env
+
             cd backend
             docker build -t finbot-backend:new .
 

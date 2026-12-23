@@ -1,4 +1,4 @@
-// Helpers de UI: modales y toasts, reutilizables desde cualquier vista.
+// Piezas de interfaz compartidas por todas las páginas: ventanas, formularios, avisos y filas.
 
 const UI = {
   openModal(titleHtml, bodyHtml, { onMount } = {}) {
@@ -19,8 +19,10 @@ const UI = {
     backdrop.addEventListener('pointerdown', (e) => { desdeFondo = e.target === backdrop; });
     backdrop.addEventListener('click', (e) => { if (desdeFondo && e.target === backdrop) UI.closeModal(); });
     document.body.classList.add('con-modal');
+    root.querySelectorAll('[data-cancelar]').forEach(b => { b.onclick = () => UI.closeModal(); });
     UI._etiquetar(root);
     UI._escucharEscape();
+    App.entradaModal();
     if (onMount) onMount(root);
     root.querySelector('.modal').focus({ preventScroll: true });
   },
@@ -93,12 +95,139 @@ const UI = {
     el.scrollIntoView({ block: 'nearest' });
   },
 
-  // Sin cuentas creadas solo se puede llevar el registro: marca y fija "Ya está reflejado en mi saldo".
-  fijarSoloRegistro(chk, filaCuenta) {
-    if (Storage.get('cuentas').length) return;
-    chk.checked = true;
-    chk.disabled = true;
-    filaCuenta.style.display = 'none';
+  // Ventana con un formulario. `guardar(fd, form)` hace el trabajo y devuelve qué sigue (ver alEnviar).
+  formulario(titulo, campos, { boton = 'Guardar', tono = '', cancelar = 'Cancelar', alMontar, guardar }) {
+    UI.openModal(titulo, `
+      <form>
+        ${campos}
+        <div class="modal-actions">
+          <button type="button" class="btn secondary" data-cancelar>${cancelar}</button>
+          <button type="submit" class="btn ${tono}">${boton}</button>
+        </div>
+      </form>
+    `, {
+      onMount: (root) => {
+        const form = root.querySelector('form');
+        UI.initSelects(form);
+        UI.initMoneyInputs(form);
+        if (alMontar) alMontar(form);
+        UI.alEnviar(form, guardar);
+      }
+    });
+  },
+
+  // Al enviar, bloquea el botón hasta que el servidor responda. Si falla, el error sale en el
+  // formulario sin perder lo escrito. Si todo va bien, cierra la ventana, actualiza la página y
+  // sigue lo que devuelva `guardar`: { aviso, tipo, ir: ruta, volver: true, luego: función }.
+  alEnviar(form, guardar) {
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!UI.guardSubmit(e)) return;
+      const btn = form.querySelector('[type=submit]');
+      const texto = btn.textContent;
+      btn.textContent = 'Guardando…';
+      let r;
+      try {
+        r = await guardar(new FormData(form), form) || {};
+      } catch (err) {
+        btn.textContent = texto;
+        if (form.isConnected) UI.formError(form, err.message);
+        else UI.toast('No se pudo guardar: ' + err.message, 'danger');
+        return;
+      }
+      // Si cerró la ventana mientras guardaba, se queda en la página donde está.
+      const seguir = form.isConnected;
+      if (seguir) UI.closeModal();
+      if (seguir && r.ir) App.ir(r.ir);
+      else if (seguir && r.volver) App.volver();
+      else App.redibujar();
+      if (r.aviso) UI.toast(r.aviso, r.tipo);
+      if (seguir && r.luego) r.luego();
+    };
+  },
+
+  // Bloque "de qué cuenta sale / a cuál entra" de los pagos. Solo ofrece cuentas en la moneda del
+  // pago (sumar pesos a una cuenta en dólares dañaría su saldo); si no hay, solo queda el registro.
+  // Se puede volver a llamar sobre el mismo elemento cuando cambia la moneda. `solo`: casilla marcada.
+  bloqueCuenta(el, { moneda, pregunta, cuentaId, solo }) {
+    const cuentas = Storage.cuentasEn(moneda);
+    el.innerHTML = `
+      <div class="form-row checkbox-row">
+        <input type="checkbox" name="soloRegistro" id="solo-registro" ${!cuentas.length ? 'checked disabled' : solo ? 'checked' : ''}>
+        <label for="solo-registro" style="margin:0;">Ya está reflejado en mi saldo (no crear un movimiento)</label>
+      </div>
+      ${cuentas.length ? `
+        <div class="form-row" data-fila-cuenta ${solo ? 'hidden' : ''}>
+          <label>${pregunta}</label>
+          ${UI.selectHTML('cuentaId', cuentas.map(c => ({ value: c.id, label: `${c.nombre} · ${formatMoney(c.saldo, c.moneda)}` })), cuentaId)}
+        </div>` : `<p class="nota">No tienes cuentas en ${moneda}, así que solo quedará el registro.</p>`}
+    `;
+    UI._etiquetar(el);
+    UI.initSelects(el);
+    const casilla = el.querySelector('#solo-registro');
+    casilla.onchange = () => { el.querySelector('[data-fila-cuenta]').hidden = casilla.checked; };
+  },
+
+  // Lo elegido en `bloqueCuenta` más la fecha, listo para enviar.
+  leerCuenta(form) {
+    const { soloRegistro, cuentaId, fecha } = form.elements;
+    return { soloRegistro: soloRegistro.checked, cuentaId: soloRegistro.checked ? null : cuentaId.value, fecha: fecha.value || todayISO() };
+  },
+
+  // Fila de un movimiento, enlazada a su página. Con `cuentaId`, se ve desde esa cuenta:
+  // una transferencia que llega suma, y en la moneda de la cuenta.
+  filaTx(t, cuentaId) {
+    const cuenta = Storage.find('cuentas', t.cuentaId);
+    const destino = t.tipo === 'transferencia' ? Storage.find('cuentas', t.cuentaDestinoId) : null;
+    const llega = !!destino && String(t.cuentaDestinoId) === String(cuentaId);
+    const signo = t.tipo === 'ingreso' || llega ? '+' : t.tipo === 'gasto' || (cuentaId && t.tipo === 'transferencia') ? '-' : '';
+    const monto = llega ? formatMoney(t.montoDestino ?? t.monto, destino.moneda) : formatMoney(t.monto, cuenta?.moneda);
+    // Lo ahorrado en una meta no es un gasto: va con el estilo neutro de las transferencias.
+    const estilo = t.categoria === 'ahorro' ? 'transferencia' : t.tipo;
+    // Fecha y categoría primero: en el celular la línea se corta y la cuenta es lo menos urgente.
+    return `
+      <a class="tx-item" href="#/transacciones/${t.id}">
+        <div class="tx-icon ${estilo}">${t.categoria === 'ahorro' ? ICON_META : ICON_TIPO[t.tipo]}</div>
+        <div class="tx-body">
+          <div class="tx-title">${escapeHtml(t.descripcion || formatCategoria(t.categoria) || TIPO_MOVIMIENTO_LABELS[t.tipo])}</div>
+          <div class="tx-sub">${formatDateCorta(t.fecha)}${t.categoria ? ` · <span class="tx-categoria">${escapeHtml(formatCategoria(t.categoria))}</span>` : ''} · ${escapeHtml(cuenta ? cuenta.nombre : 'Cuenta eliminada')}${destino ? ` → ${escapeHtml(destino.nombre)}` : ''}</div>
+        </div>
+        <div class="tx-amount ${estilo}">${signo}${monto}</div>
+      </a>`;
+  },
+
+  // Historial de pagos. Los que crearon un movimiento abren su página (ahí se editan o eliminan);
+  // los que solo son registro se deshacen aquí mismo, con `conectarPagos`.
+  filasPagos(pagos, moneda, vacio = 'Sin pagos registrados.') {
+    return pagos.slice().reverse().map(p => {
+      const tx = p.transaccionId && Storage.find('transacciones', p.transaccionId);
+      const cuenta = tx && Storage.find('cuentas', tx.cuentaId);
+      const cuerpo = `
+        <div class="history-icon">${ICON_CALENDAR}</div>
+        <div class="history-body">${formatDate(p.fecha)}<div class="history-sub">${tx ? escapeHtml(cuenta ? cuenta.nombre : 'Cuenta eliminada') : 'Solo registro'}</div></div>
+        <span class="pill ${p.monto < 0 ? 'warn' : 'pos'}">${formatMoney(p.monto, moneda)}</span>`;
+      return tx
+        ? `<a class="history-row" href="#/transacciones/${tx.id}">${cuerpo}<span class="fila-chevron">${ICON_CHEVRON}</span></a>`
+        : `<div class="history-row">${cuerpo}<button class="link-btn" data-deshacer="${p.id}">Deshacer</button></div>`;
+    }).join('') || `<div class="empty-state">${vacio}</div>`;
+  },
+
+  conectarPagos(el, ruta) {
+    el.querySelectorAll('[data-deshacer]').forEach(b => {
+      b.onclick = () => UI.confirmAction('¿Deshacer este registro? Dejará de contar. Ninguna cuenta cambia.', async () => {
+        await Storage.enviar('DELETE', `${ruta}/${b.dataset.deshacer}`);
+        return { aviso: 'Registro deshecho' };
+      }, { boton: 'Deshacer' });
+    });
+  },
+
+  // Fila "etiqueta — valor" de las páginas de detalle.
+  dato(icono, etiqueta, valor) {
+    return `<div class="detail-row"><span class="detail-row-label">${icono}${etiqueta}</span><span class="detail-row-value">${valor}</span></div>`;
+  },
+
+  notas(texto) {
+    return texto ? `<div class="card seccion"><p class="card-title">Notas</p><p class="texto-notas">${escapeHtml(texto)}</p></div>` : '';
   },
 
   toast(message, type = 'info') {
@@ -156,34 +285,21 @@ const UI = {
     el.addEventListener('pointercancel', endDrag);
   },
 
-  confirmAction(message, onConfirm) {
-    UI.openModal('Confirmar', `
-      <p>${escapeHtml(message)}</p>
-      <div class="modal-actions">
-        <button class="btn secondary" id="cancel-btn">Cancelar</button>
-        <button class="btn danger" id="confirm-btn">Eliminar</button>
-      </div>
-    `, {
-      onMount: (root) => {
-        root.querySelector('#cancel-btn').onclick = () => UI.closeModal();
-        root.querySelector('#confirm-btn').onclick = () => {
-          UI.closeModal(); // antes de onConfirm, que puede abrir otro modal
-          onConfirm();
-        };
-      }
-    });
+  // Pide confirmar antes de `alConfirmar`, que funciona igual que `guardar` en un formulario.
+  confirmAction(mensaje, alConfirmar, { boton = 'Eliminar', tono = 'danger' } = {}) {
+    UI.formulario('Confirmar', `<p>${escapeHtml(mensaje)}</p>`, { boton, tono, guardar: alConfirmar });
   },
 
   // Select personalizado (reemplaza <select> nativo) — genera un <input type="hidden">
   // con el mismo `name`/`id` que tendría un <select>, así el resto del código
   // (FormData, .value, .onchange) sigue funcionando sin cambios.
-  selectHTML(name, options, selected, { id } = {}) {
+  selectHTML(name, options, selected, { id, bloqueado } = {}) {
     const opts = options.map(o => (typeof o === 'string' ? { value: o, label: o } : o));
     const current = opts.find(o => String(o.value) === String(selected)) || opts[0] || { value: '', label: '' };
     return `
       <div class="custom-select" data-name="${escapeHtml(name)}">
         <input type="hidden" name="${escapeHtml(name)}" ${id ? `id="${escapeHtml(id)}"` : ''} value="${escapeHtml(current.value)}">
-        <button type="button" class="custom-select-trigger" aria-haspopup="listbox" aria-expanded="false">
+        <button type="button" class="custom-select-trigger" aria-haspopup="listbox" aria-expanded="false" ${bloqueado ? 'disabled' : ''}>
           <span class="custom-select-label">${escapeHtml(current.label)}</span>
           <svg class="custom-select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
         </button>
@@ -295,25 +411,33 @@ const UI = {
   // chips para sumar cantidades comunes de un toque. El valor real (numérico,
   // sin separadores) queda en un <input type="hidden"> con el mismo `name`,
   // así que FormData/fd.get(...) sigue funcionando igual que con un <input number>.
-  moneyInputHTML(name, value, opts = {}) {
-    const chips = opts.chips || [10000, 50000, 100000, 500000];
-    const display = formatMoneyDisplay(value);
+  // El símbolo y los chips dependen de data-moneda: los chips son en pesos, no se muestran en dólares.
+  moneyInputHTML(name, value, { moneda = 'COP', chips = [10000, 50000, 100000, 500000], required, etiqueta, bloqueado } = {}) {
     return `
-      <div class="money-input">
+      <div class="money-input" data-moneda="${moneda}">
         <div class="money-input-field">
-          <span class="money-input-symbol">$</span>
-          <input type="text" inputmode="decimal" class="money-display" ${opts.etiqueta ? `aria-label="${escapeHtml(opts.etiqueta)}"` : ''} placeholder="${opts.placeholder || '0'}" value="${escapeHtml(display)}" ${opts.required ? 'required' : ''}>
+          <span class="money-input-symbol"></span>
+          <input type="text" inputmode="decimal" class="money-display" ${etiqueta ? `aria-label="${escapeHtml(etiqueta)}"` : ''} placeholder="0" value="${escapeHtml(formatMoneyDisplay(value))}" ${required ? 'required' : ''} ${bloqueado ? 'disabled' : ''}>
         </div>
-        <input type="hidden" name="${escapeHtml(name)}" ${opts.id ? `id="${escapeHtml(opts.id)}"` : ''} value="${value ?? ''}">
-        ${chips.length ? `<div class="money-chips">
+        <input type="hidden" name="${escapeHtml(name)}" value="${value ?? ''}">
+        ${chips.length && !bloqueado ? `<div class="money-chips">
           ${chips.map(c => `<button type="button" class="money-chip" data-add="${c}">+${chipLabel(c)}</button>`).join('')}
           <button type="button" class="money-chip money-chip-clear" data-clear>Borrar</button>
         </div>` : ''}
       </div>`;
   },
 
+  // Cambia por código el valor de un campo de monto.
+  ponerMonto(wrap, valor) {
+    wrap.querySelector('input[type=hidden]').value = valor;
+    wrap.querySelector('.money-display').value = formatMoneyDisplay(valor);
+  },
+
   // Activa el formato en vivo y los chips de todos los .money-input dentro de `root`.
+  // Si el formulario tiene selector de moneda, los campos la siguen.
   initMoneyInputs(root) {
+    const moneda = root.querySelector('input[name=moneda]');
+    if (moneda) moneda.addEventListener('change', () => root.querySelectorAll('.money-input').forEach(w => { w.dataset.moneda = moneda.value; }));
     root.querySelectorAll('.money-input').forEach(wrap => {
       const display = wrap.querySelector('.money-display');
       const hidden = wrap.querySelector('input[type=hidden]');

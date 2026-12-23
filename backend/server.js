@@ -30,5 +30,5 @@ const PORT = process.env.PORT || 4000;
 db.migrate()
   .catch((e) => console.error('No se pudo aplicar la migración inicial:', e.message))
   .finally(() => {
-    app.listen(PORT, () => console.log(`FinBot backend escuchando en puerto ${PORT}`));
+    app.listen(PORT, process.env.HOST, () => console.log(`FinBot backend escuchando en puerto ${PORT}`));
   });

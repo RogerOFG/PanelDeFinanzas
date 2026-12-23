@@ -1,7 +1,7 @@
 // Service worker mínimo: solo cachea el "shell" estático (HTML/CSS/JS/íconos)
 // para que Chrome considere la app instalable. Nunca cachea /api/* — los
 // datos financieros siempre deben venir del servidor, no de una copia vieja.
-const CACHE_NAME = 'finbot-shell-v2';
+const CACHE_NAME = 'finbot-shell-v3';
 
 const SHELL_ASSETS = [
   '/',
@@ -23,6 +23,8 @@ const SHELL_ASSETS = [
   '/js/views/tarjetas.js',
   '/js/views/historial.js',
   '/js/views/ajustes.js',
+  '/js/views/mas.js',
+  '/js/views/notificaciones.js',
   '/assets/icon-192.png',
   '/assets/icon-512.png'
 ];
@@ -43,12 +45,14 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Tocar un aviso de pago abre la app (o trae al frente la que ya esté abierta).
+// Tocar un aviso de pago abre la página de notificaciones, en la app ya abierta si la hay.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window' }).then((abiertas) => abiertas[0] ? abiertas[0].focus() : self.clients.openWindow('/'))
-  );
+  event.waitUntil(self.clients.matchAll({ type: 'window' }).then(async ([abierta]) => {
+    if (!abierta) return self.clients.openWindow('/#/notificaciones');
+    await abierta.focus();
+    abierta.postMessage({ ir: '/notificaciones' });
+  }));
 });
 
 self.addEventListener('fetch', (event) => {

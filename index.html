@@ -6,6 +6,7 @@
 <title>FinBot — Panel de Finanzas</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0a0c10">
+<link rel="icon" href="assets/icon-192.png">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -30,54 +31,47 @@
 <div class="app" id="app-root" style="display:none;">
   <header class="topbar">
     <div class="brand">
+      <button id="volver-btn" class="icon-btn" aria-label="Volver" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+      </button>
       <span class="brand-icon">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M7 15.5L10.5 11L13.2 13.4L17 8.5" stroke="#0a0c10" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </span>
-      <h1 id="view-title">Resumen</h1>
+      <h1 id="view-title" tabindex="-1">Resumen</h1>
     </div>
-    <div class="topbar-actions" id="topbar-actions">
-      <button id="notif-btn" class="icon-btn" aria-label="Notificaciones">
+    <div class="topbar-actions">
+      <a class="icon-btn" href="#/notificaciones" aria-label="Notificaciones">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
         <span id="notif-dot" class="icon-btn-dot" hidden></span>
-      </button>
+      </a>
       <button id="user-badge" class="user-badge" aria-label="Cuenta"></button>
     </div>
   </header>
 
-  <main class="content">
-    <section id="view-dashboard" class="view active"></section>
-    <section id="view-cuentas" class="view"></section>
-    <section id="view-transacciones" class="view"></section>
-    <section id="view-metas" class="view"></section>
-    <section id="view-prestamos" class="view"></section>
-    <section id="view-deudas" class="view"></section>
-    <section id="view-tarjetas" class="view"></section>
-    <section id="view-historial" class="view"></section>
-    <section id="view-ajustes" class="view"></section>
-  </main>
+  <main class="content" id="pagina"></main>
 
-  <nav class="bottom-nav">
-    <button class="nav-btn active" data-view="dashboard" aria-label="Resumen">
+  <nav class="bottom-nav" aria-label="Principal">
+    <a class="nav-btn" href="#/">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
       <span>Resumen</span>
-    </button>
-    <button class="nav-btn" data-view="cuentas" aria-label="Cuentas">
+    </a>
+    <a class="nav-btn" href="#/cuentas">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
       <span>Cuentas</span>
-    </button>
-    <button class="nav-btn nav-btn-fab" data-view="transacciones" aria-label="Transacciones">
+    </a>
+    <a class="nav-btn nav-btn-fab" href="#/transacciones" aria-label="Transacciones">
       <span class="fab">
         <svg viewBox="0 0 24 24" fill="none" stroke="#0a0c10" stroke-width="2.4"><path d="M12 5v14M5 12h14"/></svg>
       </span>
-    </button>
-    <button class="nav-btn" data-view="metas" aria-label="Metas de ahorro">
+    </a>
+    <a class="nav-btn" href="#/metas">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
       <span>Metas</span>
-    </button>
-    <button class="nav-btn" id="nav-more-btn" aria-label="Más opciones">
+    </a>
+    <a class="nav-btn" href="#/mas">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M4 10h16"/></svg>
       <span>Más</span>
-    </button>
+    </a>
   </nav>
 </div>
 
@@ -115,6 +109,8 @@
 <script src="js/views/tarjetas.js"></script>
 <script src="js/views/historial.js"></script>
 <script src="js/views/ajustes.js"></script>
+<script src="js/views/mas.js"></script>
+<script src="js/views/notificaciones.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

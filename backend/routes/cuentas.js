@@ -31,12 +31,16 @@ router.put('/:id', async (req, res) => {
   try {
     await client.query('BEGIN');
     const actual = await client.query(
-      `SELECT saldo FROM cuentas WHERE id=$1 AND usuario_id=$2 FOR UPDATE;`,
+      `SELECT saldo, moneda FROM cuentas WHERE id=$1 AND usuario_id=$2 FOR UPDATE;`,
       [req.params.id, req.usuario.id]
     );
     if (!actual.rows[0]) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Cuenta no encontrada' });
+    }
+    if (moneda !== actual.rows[0].moneda) {
+      const usada = await client.query(`SELECT 1 FROM transacciones WHERE cuenta_id=$1 OR cuenta_destino_id=$1 LIMIT 1;`, [req.params.id]);
+      if (usada.rows[0]) throw new Error('No puedes cambiar la moneda de una cuenta que ya tiene movimientos');
     }
     const saldoDb = Number(actual.rows[0].saldo);
     let nuevoSaldo = saldoDb;

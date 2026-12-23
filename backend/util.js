@@ -28,9 +28,30 @@ function exigirMonto(valor, nombre = 'El monto') {
   return n;
 }
 
+// Cuenta del usuario, en la moneda del movimiento: sumar pesos a un saldo en dólares lo dañaría.
+async function exigirCuenta(client, cuentaId, usuarioId, moneda) {
+  const { rows } = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaId || null, usuarioId]);
+  if (!rows[0]) throw new Error('Cuenta no encontrada');
+  if (moneda && rows[0].moneda !== moneda) throw new Error(`${rows[0].nombre} está en ${rows[0].moneda} y este movimiento es en ${moneda}. Elige otra cuenta`);
+  return rows[0];
+}
+
+// Crea la transacción y mueve el saldo de su cuenta; devuelve el id de la transacción.
+async function registrarMovimiento(client, usuarioId, { cuentaId, entra, monto, categoria, descripcion, fecha }) {
+  const { rows } = await client.query(
+    `INSERT INTO transacciones (usuario_id, cuenta_id, tipo, monto, categoria, descripcion, fecha)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id;`,
+    [usuarioId, cuentaId, entra ? 'ingreso' : 'gasto', monto, categoria, descripcion, fecha || hoyBogota()]
+  );
+  await client.query(`UPDATE cuentas SET saldo = saldo ${entra ? '+' : '-'} $1 WHERE id=$2;`, [monto, cuentaId]);
+  return rows[0].id;
+}
+
+const noEncontrado = (mensaje) => Object.assign(new Error(mensaje), { status: 404 });
+
 // La base corre en UTC: después de las 7 p. m. en Colombia, CURRENT_DATE ya es mañana.
 function hoyBogota() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Bogota' });
 }
 
-module.exports = { crearRouter, responderError, exigirMonto, hoyBogota };
+module.exports = { crearRouter, responderError, exigirMonto, exigirCuenta, registrarMovimiento, noEncontrado, hoyBogota };

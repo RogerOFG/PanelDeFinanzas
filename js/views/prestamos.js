@@ -1,360 +1,230 @@
 const PrestamosView = {
   filtro: 'todos',
 
-  renderSkeleton() {
-    const container = document.getElementById('view-prestamos');
-    const card = `
-      <div class="card">
-        <div class="section-header" style="margin-bottom:10px;">
-          <div class="skeleton skeleton-line" style="width:150px;"></div>
-          <div style="display:flex;gap:6px;">
-            <div class="skeleton" style="width:60px;height:28px;border-radius:8px;"></div>
-            <div class="skeleton" style="width:28px;height:28px;border-radius:8px;"></div>
-            <div class="skeleton" style="width:28px;height:28px;border-radius:8px;"></div>
-          </div>
-        </div>
-        <div class="skeleton" style="height:7px;border-radius:99px;margin-bottom:8px;"></div>
-        <div class="skeleton skeleton-line" style="width:70%;margin-bottom:6px;"></div>
-        <div class="skeleton skeleton-line" style="width:55%;margin-bottom:6px;"></div>
-        <div class="skeleton skeleton-line" style="width:45%;"></div>
-      </div>`;
-    container.innerHTML = `
-      <div class="section-header">
-        <div class="skeleton skeleton-line" style="width:110px;"></div>
-        <div class="skeleton" style="width:150px;height:40px;border-radius:10px;"></div>
-      </div>
-      <div class="filters"><div class="skeleton" style="width:150px;height:40px;border-radius:10px;"></div></div>
-      <div class="grid cols-1">${card}${card}</div>
-    `;
+  tipo(p) {
+    return p.tipo === 'dado' ? '<span class="pill warn">Prestado a</span>' : '<span class="pill cop">Recibido de</span>';
   },
 
-  render() {
-    const container = document.getElementById('view-prestamos');
-    let prestamos = Storage.get('prestamos').slice().sort((a, b) => (a.completado - b.completado) || b.fecha.localeCompare(a.fecha));
-    if (this.filtro === 'dado') prestamos = prestamos.filter(p => p.tipo === 'dado');
-    if (this.filtro === 'recibido') prestamos = prestamos.filter(p => p.tipo === 'recibido');
-    if (this.filtro === 'pendientes') prestamos = prestamos.filter(p => !p.completado);
+  pendiente(p) {
+    return Math.max(0, p.monto - p.montoPagado);
+  },
 
-    const cardHtml = (p) => {
-      const pendiente = Math.max(0, p.monto - p.montoPagado);
-      const pct = p.monto > 0 ? Math.min(100, Math.round((p.montoPagado / p.monto) * 100)) : 0;
-      const esDado = p.tipo === 'dado';
-      const atraso = p.fechaLimite && !p.completado ? -daysUntil(p.fechaLimite) : 0;
-      return `
-        <div class="card">
-          <div class="section-header" style="margin-bottom:6px;">
-            <div>
-              <span class="pill ${esDado ? 'warn' : 'cop'}">${esDado ? 'Prestado a' : 'Recibido de'}</span>
-              <strong style="margin-left:6px;">${escapeHtml(p.contraparte)}</strong>
-            </div>
-            <div style="display:flex;gap:6px;">
-              ${!p.completado && !String(p.id).startsWith('tmp_') ? `<button class="btn small secondary" data-pago="${p.id}">+ Pago</button>` : ''}
-              ${!String(p.id).startsWith('tmp_') ? `<button class="btn icon small secondary" data-edit="${p.id}">${ICON_EDIT}</button>` : ''}
-              ${!String(p.id).startsWith('tmp_') ? `<button class="btn icon small danger" data-del="${p.id}">${ICON_TRASH}</button>` : ''}
-            </div>
-          </div>
-          <div class="progress-bar"><div style="width:${pct}%;"></div></div>
-          <div class="stat-sub">Pagado: ${formatMoney(p.montoPagado, p.moneda)} / ${formatMoney(p.monto, p.moneda)}</div>
-          <div class="stat-sub">Pendiente: <strong>${formatMoney(pendiente, p.moneda)}</strong></div>
-          ${p.fechaLimite ? `<div class="stat-sub">${atraso > 0 ? `<span class="pill neg">Venció hace ${plural(atraso, 'día', 'días')}</span>` : 'Vence:'} ${formatDate(p.fechaLimite)}</div>` : ''}
-          ${p.notas ? `<div class="stat-sub stat-sub--desc">${escapeHtml(p.notas)}</div>` : ''}
-          ${p.completado ? `<div class="pill pos" style="margin-top:8px;">${ICON_CHECK} Pagado por completo</div>` : ''}
-        </div>`;
-    };
+  avance(p) {
+    return Math.min(100, Math.floor((p.montoPagado / p.monto) * 100));
+  },
 
-    container.innerHTML = `
+  vence(p) {
+    const dias = p.fechaLimite && !p.completado ? daysUntil(p.fechaLimite) : 0;
+    return `${dias < 0 ? `<span class="pill neg">Venció hace ${plural(-dias, 'día', 'días')}</span> ` : ''}${formatDate(p.fechaLimite)}`;
+  },
+
+  lista(el) {
+    const filtros = { dado: p => p.tipo === 'dado', recibido: p => p.tipo === 'recibido', pendientes: p => !p.completado };
+    const todos = Storage.get('prestamos');
+    const prestamos = todos.filter(filtros[this.filtro] || (() => true)).sort((a, b) => (a.completado - b.completado) || b.fecha.localeCompare(a.fecha));
+
+    el.innerHTML = `
       <div class="section-header">
         <div class="text-dim">${plural(prestamos.length, 'préstamo', 'préstamos')}</div>
-        <button class="btn" id="add-prestamo">+ Nuevo préstamo</button>
+        <button class="btn" data-nuevo>+ Nuevo préstamo</button>
       </div>
-      <div class="filters">
-        ${UI.selectHTML('filter-prestamo', [
-          { value: 'todos', label: 'Todos' },
-          { value: 'dado', label: 'Que yo presté' },
-          { value: 'recibido', label: 'Que me prestaron' },
-          { value: 'pendientes', label: 'Solo pendientes' }
-        ], this.filtro, { id: 'filter-prestamo' })}
-      </div>
-      <div class="grid cols-1">${prestamos.map(cardHtml).join('') || '<div class="empty-state card">No hay préstamos con este filtro.</div>'}</div>
+      ${todos.length ? `
+        <div class="filters">
+          ${UI.selectHTML('filtro', [
+            { value: 'todos', label: 'Todos' },
+            { value: 'dado', label: 'Que yo presté' },
+            { value: 'recibido', label: 'Que me prestaron' },
+            { value: 'pendientes', label: 'Solo pendientes' }
+          ], this.filtro)}
+        </div>` : ''}
+      <div class="grid cols-1">${prestamos.map(p => `
+        <a class="card" href="#/prestamos/${p.id}">
+          <div class="account-card-top">
+            ${this.tipo(p)}
+            <div class="account-card-nombre">${escapeHtml(p.contraparte)}</div>
+            <span class="fila-chevron">${ICON_CHEVRON}</span>
+          </div>
+          <div class="progress-bar"><div style="width:${this.avance(p)}%;"></div></div>
+          <div class="stat-sub">Pagado: ${formatMoney(p.montoPagado, p.moneda)} de ${formatMoney(p.monto, p.moneda)}</div>
+          ${p.completado ? `<div class="stat-sub"><span class="pill pos">${ICON_CHECK} Pagado por completo</span></div>`
+            : `<div class="stat-sub">Pendiente: <strong>${formatMoney(this.pendiente(p), p.moneda)}</strong></div>`}
+          ${p.fechaLimite && !p.completado ? `<div class="stat-sub">Vence: ${this.vence(p)}</div>` : ''}
+        </a>`).join('') || `<div class="empty-state card">${todos.length ? 'No hay préstamos con este filtro.' : 'Aún no has registrado préstamos.'}</div>`}</div>
     `;
 
-    UI.initSelects(container);
-    container.querySelector('#filter-prestamo').onchange = (e) => { this.filtro = e.target.value; this.render(); };
-    container.querySelector('#add-prestamo').onclick = () => this.openForm();
-    container.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => this.openForm(b.dataset.edit));
-    container.querySelectorAll('[data-pago]').forEach(b => b.onclick = () => this.openPago(b.dataset.pago));
-    container.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-      UI.confirmAction('¿Eliminar este préstamo? Se revertirá el saldo pendiente a la cuenta original.', () => {
-        this.eliminar(b.dataset.del);
-      });
-    });
+    UI.initSelects(el);
+    el.querySelector('[data-nuevo]').onclick = () => this.openForm();
+    const filtro = el.querySelector('input[name=filtro]');
+    if (filtro) filtro.onchange = () => { this.filtro = filtro.value; App.redibujar(); };
   },
 
-  eliminar(id) {
-    const p = Storage.remove('prestamos', id);
-    this.render();
-    return p.then(() => {
-      UI.toast('Préstamo eliminado');
-      return Storage.initFromServer();
-    }).then(() => {
-      this.render();
-      CuentasView.render();
-      TransaccionesView.render();
-      if (typeof DashboardView !== 'undefined') DashboardView.render();
-    }).catch(() => this.render());
+  detalle(el, id) {
+    const p = Storage.find('prestamos', id);
+    if (!p) return false;
+    const cuenta = Storage.find('cuentas', p.cuentaId);
+    const movimiento = p.transaccionId && Storage.find('transacciones', p.transaccionId);
+
+    el.innerHTML = `
+      <div class="detail-header-card">
+        <div style="flex:1;min-width:0;">
+          ${this.tipo(p)}
+          <div class="detail-header-name" style="margin-top:8px;">${escapeHtml(p.contraparte)}</div>
+          <div class="detail-header-price">${p.completado ? formatMoney(p.monto, p.moneda) : contador(this.pendiente(p), p.moneda)}</div>
+          <div class="stat-sub">${p.completado ? 'Pagado por completo' : `pendiente de ${formatMoney(p.monto, p.moneda)}`}</div>
+        </div>
+        <button class="icon-btn" data-editar aria-label="Editar préstamo">${ICON_EDIT}</button>
+      </div>
+
+      <button class="btn ancho seccion ${p.completado ? 'secondary' : ''}" data-pagar>${p.tipo === 'dado' ? 'Registrar pago recibido' : 'Registrar pago'}</button>
+
+      <div class="card seccion">
+        <div class="progress-bar" style="margin-top:0;"><div style="width:${this.avance(p)}%;"></div></div>
+        ${UI.dato(ICON_STATUS, 'Pagado', `${formatMoney(p.montoPagado, p.moneda)} (${this.avance(p)}%)`)}
+        ${UI.dato(ICON_CALENDAR, 'Fecha', formatDate(p.fecha))}
+        ${p.fechaLimite ? UI.dato(ICON_CLOCK, 'Vence', this.vence(p)) : ''}
+        ${UI.dato(ICON_WALLET, p.tipo === 'dado' ? 'Salió de' : 'Entró a', cuenta ? `<a class="enlace" href="#/cuentas/${cuenta.id}">${escapeHtml(cuenta.nombre)}</a>` : 'Sin cuenta (solo registro)')}
+        ${movimiento ? UI.dato(ICON_NOTE, 'Movimiento', `<a class="enlace" href="#/transacciones/${movimiento.id}">Ver</a>`) : ''}
+      </div>
+
+      <div class="card seccion">
+        <p class="card-title">Pagos</p>
+        ${UI.filasPagos(p.pagos, p.moneda)}
+      </div>
+      ${UI.notas(p.notas)}
+
+      <button class="btn secondary ancho" data-borrar>${ICON_TRASH} Eliminar préstamo</button>
+    `;
+
+    UI.conectarPagos(el, '/prestamos/pagos');
+    el.querySelector('[data-editar]').onclick = () => this.openForm(p.id);
+    el.querySelector('[data-pagar]').onclick = () => this.openPago(p);
+    el.querySelector('[data-borrar]').onclick = () => this.eliminar(p, `¿Eliminar el préstamo de ${p.contraparte}? ${this.alBorrar(p)}`);
+  },
+
+  // Qué pasa con las cuentas al eliminar un préstamo al que le falta plata.
+  alBorrar(p) {
+    const falta = this.pendiente(p);
+    if (!falta) return 'Sus movimientos se conservan.';
+    const cuenta = Storage.find('cuentas', p.cuentaId);
+    if (cuenta) return `Los ${formatMoney(falta, p.moneda)} pendientes ${p.tipo === 'dado' ? 'vuelven a' : 'salen de'} ${cuenta.nombre}.`;
+    // Los préstamos viejos no guardaban su cuenta: el servidor la busca entre los movimientos.
+    return p.soloRegistro === null ? 'Si movió una de tus cuentas, lo pendiente se corrige en ella.' : 'Ninguna cuenta cambia.';
+  },
+
+  eliminar(p, mensaje) {
+    UI.confirmAction(mensaje, async () => {
+      await Storage.enviar('DELETE', `/prestamos/${p.id}`);
+      return { aviso: 'Préstamo eliminado', volver: true };
+    });
   },
 
   openForm(id) {
     const prestamo = id ? Storage.find('prestamos', id) : null;
-    const tienePagos = !!(prestamo && (prestamo.pagos || []).length);
-    const cuentas = Storage.get('cuentas');
-    const cuentaOpts = cuentas.map(c => ({ value: c.id, label: accountLabel(c) }));
+    const cuenta = Storage.find('cuentas', prestamo?.cuentaId);
+    const movioCuenta = !!(prestamo?.cuentaId || prestamo?.transaccionId);
+    const tipoFijo = movioCuenta || !!prestamo?.pagos.length;
 
-    UI.openModal(prestamo ? 'Editar préstamo' : 'Nuevo préstamo', `
-      <form id="prestamo-form">
+    UI.formulario(prestamo ? 'Editar préstamo' : 'Nuevo préstamo', `
+      <div class="form-row">
+        <label>Tipo</label>
+        ${UI.selectHTML('tipo', [
+          { value: 'dado', label: 'Yo presté dinero' },
+          { value: 'recibido', label: 'Me prestaron dinero' }
+        ], prestamo?.tipo || 'dado', { bloqueado: tipoFijo })}
+        ${tipoFijo ? '<p class="nota">El tipo y la moneda no se pueden cambiar porque el préstamo ya tiene movimientos.</p>' : ''}
+      </div>
+      <div class="form-row">
+        <label>¿A quién o de quién?</label>
+        <input type="text" name="contraparte" required value="${escapeHtml(prestamo?.contraparte || '')}" placeholder="Ej: Juan, Banco X">
+      </div>
+      <div class="form-row">
+        <label>Moneda</label>
+        ${UI.selectHTML('moneda', [{ value: 'COP', label: 'COP (Pesos)' }, { value: 'USD', label: 'USD (Dólares)' }], prestamo?.moneda || 'COP', { bloqueado: tipoFijo })}
+      </div>
+      <div class="form-row">
+        <label>Monto total</label>
+        ${UI.moneyInputHTML('monto', prestamo?.monto ?? '', { moneda: prestamo?.moneda, required: true })}
+        ${cuenta ? `<p class="nota">Si lo cambias, la diferencia se registra como un movimiento en ${escapeHtml(cuenta.nombre)}.</p>` : ''}
+      </div>
+      ${prestamo ? '' : `
         <div class="form-row">
-          <label>Tipo</label>
-          ${UI.selectHTML('tipo', [
-            { value: 'dado', label: 'Yo presté dinero' },
-            { value: 'recibido', label: 'Me prestaron dinero' }
-          ], prestamo?.tipo || 'dado')}
-          ${tienePagos ? '<small class="text-dim">No se puede cambiar el tipo: el préstamo tiene abonos.</small>' : ''}
+          <label>¿Cuánto se ha pagado ya? (opcional)</label>
+          ${UI.moneyInputHTML('montoPagado', '')}
         </div>
-        <div class="form-row">
-          <label>Contraparte (nombre)</label>
-          <input type="text" name="contraparte" required value="${escapeHtml(prestamo?.contraparte || '')}" placeholder="Ej: Juan, Banco X">
+        <div data-cuenta></div>`}
+      <div class="form-row inline">
+        <div>
+          <label>Fecha</label>
+          <input type="date" name="fecha" value="${prestamo?.fecha || todayISO()}">
         </div>
-        <div class="form-row">
-          <label>Moneda</label>
-          ${UI.selectHTML('moneda', [{ value: 'COP', label: 'COP' }, { value: 'USD', label: 'USD' }], prestamo?.moneda || 'COP')}
+        <div>
+          <label>Fecha límite (opcional)</label>
+          <input type="date" name="fechaLimite" value="${prestamo?.fechaLimite || ''}">
         </div>
-        <div class="form-row">
-          <label>Monto total</label>
-          ${UI.moneyInputHTML('monto', prestamo?.monto ?? '', { required: true })}
-        </div>
-        ${!prestamo ? `
-        <div class="form-row">
-          <label>Monto ya pagado</label>
-          ${UI.moneyInputHTML('montoPagado', 0)}
-        </div>` : `
-        <p class="text-dim">Pagado: ${formatMoney(prestamo.montoPagado || 0, prestamo.moneda)}</p>`}
-        ${!prestamo ? `
-        <div class="form-row checkbox-row">
-          <input type="checkbox" name="soloRegistro" id="pf-solo-registro">
-          <label for="pf-solo-registro" style="margin:0;">Ya está reflejado en mi saldo (no crear transacción)</label>
-        </div>
-        <div class="form-row" id="pf-cuenta-row">
-          <label id="pf-cuenta-label">¿De qué cuenta salió?</label>
-          ${UI.selectHTML('cuentaId', cuentaOpts, cuentaOpts[0]?.value, { id: 'pf-cuenta' })}
-        </div>
-        ` : ''}
-        <div class="form-row inline">
-          <div>
-            <label>Fecha</label>
-            <input type="date" name="fecha" value="${prestamo?.fecha || todayISO()}">
-          </div>
-          <div>
-            <label>Fecha límite (opcional)</label>
-            <input type="date" name="fechaLimite" value="${prestamo?.fechaLimite || ''}">
-          </div>
-        </div>
-        <div class="form-row">
-          <label>Notas</label>
-          <textarea name="notas" rows="2">${escapeHtml(prestamo?.notas || '')}</textarea>
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn secondary" id="cancel-btn">Cancelar</button>
-          <button type="submit" class="btn">${prestamo ? 'Guardar' : 'Crear'}</button>
-        </div>
-      </form>
+      </div>
+      <div class="form-row">
+        <label>Notas</label>
+        <textarea name="notas" rows="2">${escapeHtml(prestamo?.notas || '')}</textarea>
+      </div>
     `, {
-      onMount: (root) => {
-        if (tienePagos) root.querySelector('[name="tipo"]').disabled = true;
-        UI.initSelects(root);
-        UI.initMoneyInputs(root);
-
-        if (!prestamo) {
-          const soloRegistroChk = root.querySelector('#pf-solo-registro');
-          const cuentaRow = root.querySelector('#pf-cuenta-row');
-          const cuentaLabel = root.querySelector('#pf-cuenta-label');
-          const tipoSelect = root.querySelector('[name="tipo"]');
-
-          const updateCuentaLabel = () => {
-            const tipo = tipoSelect?.value || 'dado';
-            cuentaLabel.textContent = tipo === 'dado' ? '¿De qué cuenta salió?' : '¿A qué cuenta ingresó?';
-          };
-          updateCuentaLabel();
-          if (tipoSelect) tipoSelect.addEventListener('change', updateCuentaLabel);
-
-          soloRegistroChk.addEventListener('change', () => {
-            cuentaRow.style.display = soloRegistroChk.checked ? 'none' : '';
-          });
-          UI.fijarSoloRegistro(soloRegistroChk, cuentaRow);
-        }
-
-        root.querySelector('#cancel-btn').onclick = () => UI.closeModal();
-        root.querySelector('#prestamo-form').onsubmit = (e) => {
-          e.preventDefault();
-          if (!UI.guardSubmit(e)) return;
-          const fd = new FormData(e.target);
-          const tipo = tienePagos ? prestamo.tipo : (fd.get('tipo') || prestamo?.tipo);
-          const monto = parseFloat(fd.get('monto'));
-          const montoPagado = prestamo ? (prestamo.montoPagado || 0) : (parseFloat(fd.get('montoPagado')) || 0);
-          const soloRegistro = !prestamo && root.querySelector('#pf-solo-registro').checked;
-          const cuentaId = (!prestamo && !soloRegistro) ? fd.get('cuentaId') : null;
-          const cuenta = cuentaId ? Storage.find('cuentas', cuentaId) : null;
-
-          const data = {
-            tipo,
-            contraparte: fd.get('contraparte').trim(),
-            monto,
-            moneda: fd.get('moneda'),
-            montoPagado,
-            fecha: fd.get('fecha') || todayISO(),
-            fechaLimite: fd.get('fechaLimite') || null,
-            notas: fd.get('notas').trim(),
-            completado: montoPagado >= monto,
-            pagos: prestamo?.pagos || [],
-            cuentaId: cuentaId || undefined,
-            soloRegistro: soloRegistro || undefined
-          };
-
-          // Lo ya abonado también pasó por la cuenta (el servidor lo registra como un abono).
-          const efecto = (tipo === 'dado' ? -1 : 1) * (monto - montoPagado);
-          if (!prestamo && cuenta) cuenta.saldo += efecto;
-
-          const revertirSaldo = () => {
-            if (!prestamo && cuenta) {
-              cuenta.saldo -= efecto;
-              CuentasView.render();
-            }
-          };
-
-          if (prestamo) {
-            Storage.update('prestamos', prestamo.id, data, () => {}, (updated) => {
-              Storage.initFromServer().then(() => {
-                PrestamosView.render();
-                CuentasView.render();
-                TransaccionesView.render();
-                if (typeof DashboardView !== 'undefined') DashboardView.render();
-              });
-            });
-          } else {
-            Storage.insert('prestamos', data, revertirSaldo, () => {
-              PrestamosView.render();
-              if (!soloRegistro) {
-                Storage.initFromServer().then(() => {
-                  PrestamosView.render();
-                  TransaccionesView.render();
-                  if (typeof DashboardView !== 'undefined') DashboardView.render();
-                });
-              }
-            });
-          }
-          UI.closeModal();
-          PrestamosView.render();
-          CuentasView.render();
-          UI.toast(prestamo ? 'Préstamo actualizado' : 'Préstamo creado');
+      boton: prestamo ? 'Guardar' : 'Crear',
+      alMontar: (form) => {
+        if (prestamo) return;
+        const { tipo, moneda } = form.elements;
+        const cuentas = () => UI.bloqueCuenta(form.querySelector('[data-cuenta]'), {
+          moneda: moneda.value,
+          pregunta: tipo.value === 'dado' ? '¿De qué cuenta salió?' : '¿A qué cuenta entró?',
+          cuentaId: form.elements.cuentaId?.value,
+          solo: form.elements.soloRegistro?.checked
+        });
+        tipo.addEventListener('change', cuentas);
+        moneda.addEventListener('change', cuentas);
+        cuentas();
+      },
+      guardar: async (fd, form) => {
+        const data = {
+          tipo: fd.get('tipo'),
+          contraparte: fd.get('contraparte').trim(),
+          moneda: fd.get('moneda'),
+          monto: parseFloat(fd.get('monto')),
+          fecha: fd.get('fecha') || todayISO(),
+          fechaLimite: fd.get('fechaLimite') || null,
+          notas: fd.get('notas').trim()
         };
+        if (prestamo) {
+          await Storage.enviar('PUT', `/prestamos/${prestamo.id}`, data);
+          return { aviso: 'Préstamo actualizado' };
+        }
+        const creado = await Storage.enviar('POST', '/prestamos', { ...data, montoPagado: parseFloat(fd.get('montoPagado')) || 0, ...UI.leerCuenta(form) });
+        return { aviso: 'Préstamo creado', ir: `/prestamos/${creado.id}` };
       }
     });
   },
 
-  openPago(id) {
-    const prestamo = Storage.find('prestamos', id);
-    const pendiente = Math.max(0, prestamo.monto - prestamo.montoPagado);
-    const cuentas = Storage.get('cuentas');
-    const cuentaOpts = cuentas.map(c => ({ value: c.id, label: accountLabel(c) }));
-    const esDado = prestamo.tipo === 'dado';
-
-    UI.openModal('Registrar pago', `
-      <form id="pago-form">
-        <p class="text-dim mt-0">${escapeHtml(prestamo.contraparte)} — pendiente: ${formatMoney(pendiente, prestamo.moneda)}</p>
-        <div class="form-row">
-          <label>Monto del pago</label>
-          ${UI.moneyInputHTML('monto', '', { required: true })}
-        </div>
-        <div class="form-row checkbox-row">
-          <input type="checkbox" name="soloRegistro" id="pp-solo-registro">
-          <label for="pp-solo-registro" style="margin:0;">Ya está reflejado en mi saldo (no crear transacción)</label>
-        </div>
-        <div class="form-row" id="pp-cuenta-row">
-          <label>${esDado ? '¿A qué cuenta ingresa?' : '¿De qué cuenta sale?'}</label>
-          ${UI.selectHTML('cuentaId', cuentaOpts, cuentaOpts[0]?.value, { id: 'pp-cuenta' })}
-        </div>
-        <div class="form-row">
-          <label>Fecha</label>
-          <input type="date" name="fecha" value="${todayISO()}">
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn secondary" id="cancel-btn">Cancelar</button>
-          <button type="submit" class="btn">Registrar</button>
-        </div>
-      </form>
+  openPago(p) {
+    const esDado = p.tipo === 'dado';
+    UI.formulario('Registrar pago', `
+      <p class="text-dim mt-0">${escapeHtml(p.contraparte)} — pendiente: ${formatMoney(this.pendiente(p), p.moneda)}</p>
+      <div class="form-row">
+        <label>${esDado ? '¿Cuánto te pagaron?' : '¿Cuánto pagaste?'}</label>
+        ${UI.moneyInputHTML('monto', '', { moneda: p.moneda, required: true })}
+      </div>
+      <div data-cuenta></div>
+      <div class="form-row">
+        <label>Fecha</label>
+        <input type="date" name="fecha" value="${todayISO()}">
+      </div>
     `, {
-      onMount: (root) => {
-        UI.initSelects(root);
-        UI.initMoneyInputs(root);
-
-        const soloRegistroChk = root.querySelector('#pp-solo-registro');
-        const cuentaRow = root.querySelector('#pp-cuenta-row');
-        soloRegistroChk.addEventListener('change', () => {
-          cuentaRow.style.display = soloRegistroChk.checked ? 'none' : '';
-        });
-        UI.fijarSoloRegistro(soloRegistroChk, cuentaRow);
-
-        root.querySelector('#cancel-btn').onclick = () => UI.closeModal();
-        root.querySelector('#pago-form').onsubmit = (e) => {
-          e.preventDefault();
-          if (!UI.guardSubmit(e)) return;
-          const fd = new FormData(e.target);
-          const monto = parseFloat(fd.get('monto'));
-          const soloRegistro = soloRegistroChk.checked;
-          const cuentaId = soloRegistro ? null : fd.get('cuentaId');
-          const fecha = fd.get('fecha') || todayISO();
-          const cuenta = soloRegistro ? null : Storage.find('cuentas', cuentaId);
-
-          const prevPagado = prestamo.montoPagado;
-          const prevCompletado = prestamo.completado;
-          const prevPagos = prestamo.pagos;
-          const nuevoPagado = prestamo.montoPagado + monto;
-          prestamo.montoPagado = nuevoPagado;
-          prestamo.completado = nuevoPagado >= prestamo.monto;
-          prestamo.pagos = [...(prestamo.pagos || []), { monto, fecha }];
-          if (cuenta) cuenta.saldo += esDado ? monto : -monto;
-
-          const pagoP = Storage.pagoPrestamo(prestamo.id, { monto, cuentaId, fecha, soloRegistro }).then(() => {
-            if (!soloRegistro) {
-              Storage.initFromServer().then(() => {
-                TransaccionesView.render();
-                if (typeof DashboardView !== 'undefined') DashboardView.render();
-              });
-            }
-            return true;
-          }).catch(err => {
-            prestamo.montoPagado = prevPagado;
-            prestamo.completado = prevCompletado;
-            prestamo.pagos = prevPagos;
-            if (cuenta) cuenta.saldo -= esDado ? monto : -monto;
-            PrestamosView.render();
-            CuentasView.render();
-            UI.toast('No se pudo guardar el pago: ' + err.message, 'danger');
-            return false;
-          });
-
-          UI.closeModal();
-          PrestamosView.render();
-          CuentasView.render();
-          if (nuevoPagado >= prestamo.monto) {
-            UI.toast('Préstamo saldado por completo');
-            setTimeout(() => {
-              UI.confirmAction('Este préstamo ya está saldado. ¿Deseas eliminarlo del historial?', () => {
-                pagoP.then(ok => { if (ok) PrestamosView.eliminar(prestamo.id); });
-              });
-            }, 400);
-          } else {
-            UI.toast('Pago registrado');
-          }
+      boton: 'Registrar',
+      alMontar: (form) => UI.bloqueCuenta(form.querySelector('[data-cuenta]'), {
+        moneda: p.moneda, pregunta: esDado ? '¿A qué cuenta entra?' : '¿De qué cuenta sale?', cuentaId: p.cuentaId
+      }),
+      guardar: async (fd, form) => {
+        const r = await Storage.enviar('POST', `/prestamos/${p.id}/pago`, { monto: parseFloat(fd.get('monto')), ...UI.leerCuenta(form) });
+        if (!r.completado || p.completado) return { aviso: 'Pago registrado' };
+        return {
+          aviso: 'Préstamo saldado por completo',
+          luego: () => this.eliminar(p, 'Este préstamo ya está saldado. ¿Deseas eliminarlo del historial? Sus movimientos se conservan.')
         };
       }
     });

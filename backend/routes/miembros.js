@@ -1,5 +1,6 @@
 const pool = require('../db');
-const { crearRouter, responderError, exigirMonto, hoyBogota } = require('../util');
+const { crearRouter, exigirMonto, exigirCuenta, registrarMovimiento, noEncontrado, hoyBogota } = require('../util');
+const { enTransaccion } = pool;
 const router = crearRouter();
 
 const SELECT_FIELDS = `m.id, m.deuda_id AS "deudaId", m.nombre, m.monto_mensual AS "montoMensual", m.activo, m.notas, m.creado_en::date::text AS "creadoEn"`;
@@ -7,7 +8,7 @@ const SELECT_FIELDS = `m.id, m.deuda_id AS "deudaId", m.nombre, m.monto_mensual 
 router.get('/', async (req, res) => {
   const { rows } = await pool.query(
     `SELECT ${SELECT_FIELDS},
-       COALESCE((SELECT json_agg(json_build_object('id', p.id, 'monto', p.monto, 'cuentaId', p.cuenta_id, 'fecha', p.fecha::date::text) ORDER BY p.fecha)
+       COALESCE((SELECT json_agg(json_build_object('id', p.id, 'monto', p.monto, 'cuentaId', p.cuenta_id, 'fecha', p.fecha::date::text, 'transaccionId', p.transaccion_id) ORDER BY p.fecha, p.id)
          FROM pagos_miembro p WHERE p.miembro_id = m.id), '[]') AS pagos
      FROM miembros_suscripcion m
      JOIN deudas d ON d.id = m.deuda_id
@@ -56,72 +57,57 @@ router.delete('/:id', async (req, res) => {
   res.status(204).end();
 });
 
-// Marca el pago de un miembro. Por defecto registra el pago Y crea
-// automáticamente el ingreso correspondiente en Transacciones, actualizando
-// el saldo de la cuenta. Si `soloRegistro` es true, solo queda el registro
-// para el seguimiento de deuda — no se toca ninguna cuenta ni transacción
-// (útil cuando el dinero ya se recibió y ya está reflejado en el saldo).
-router.post('/:id/pago', async (req, res) => {
-  const { monto, cuentaId, fecha, soloRegistro } = req.body;
+// Deshace un pago que solo quedó como registro; los demás se deshacen al eliminar su transacción.
+router.delete('/pagos/:id', async (req, res) => {
+  const { rows } = await pool.query(
+    `DELETE FROM pagos_miembro p USING miembros_suscripcion m, deudas d WHERE p.id=$1 AND p.transaccion_id IS NULL
+       AND m.id = p.miembro_id AND d.id = m.deuda_id AND d.usuario_id=$2 RETURNING p.id;`,
+    [req.params.id, req.usuario.id]
+  );
+  if (!rows[0]) throw noEncontrado('Pago no encontrado');
+  res.status(204).end();
+});
+
+// Registra el pago de un miembro. Por defecto crea también el ingreso en Transacciones y lo suma
+// a la cuenta; con `soloRegistro` no toca ninguna, porque el dinero ya está reflejado en el saldo.
+async function pagar(client, usuarioId, miembroId, monto, { cuentaId, fecha, soloRegistro }) {
   exigirMonto(monto);
+  const { rows: [m] } = await client.query(
+    `SELECT m.nombre, d.nombre AS deuda, d.moneda FROM miembros_suscripcion m JOIN deudas d ON d.id = m.deuda_id
+     WHERE m.id=$1 AND d.usuario_id=$2;`,
+    [miembroId, usuarioId]
+  );
+  if (!m) throw noEncontrado('Miembro no encontrado');
 
-  if (soloRegistro) {
-    const miembro = await pool.query(
-      `SELECT m.id FROM miembros_suscripcion m
-       JOIN deudas d ON d.id = m.deuda_id
-       WHERE m.id=$1 AND d.usuario_id=$2;`,
-      [req.params.id, req.usuario.id]
-    );
-    if (!miembro.rows[0]) return res.status(400).json({ error: 'Miembro no encontrado' });
-
-    const pago = await pool.query(
-      `INSERT INTO pagos_miembro (miembro_id, monto, fecha)
-       VALUES ($1,$2, COALESCE($3, CURRENT_DATE))
-       RETURNING id, monto, cuenta_id AS "cuentaId", fecha::date::text AS fecha;`,
-      [req.params.id, monto, fecha || null]
-    );
-    return res.status(201).json(pago.rows[0]);
+  const dia = fecha || hoyBogota();
+  let transaccionId = null;
+  if (!soloRegistro) {
+    await exigirCuenta(client, cuentaId, usuarioId, m.moneda);
+    transaccionId = await registrarMovimiento(client, usuarioId, {
+      cuentaId, entra: true, monto, categoria: 'suscripcion_familiar', descripcion: `Pago de ${m.nombre} — ${m.deuda}`, fecha: dia
+    });
   }
+  const { rows } = await client.query(
+    `INSERT INTO pagos_miembro (miembro_id, monto, cuenta_id, transaccion_id, fecha) VALUES ($1,$2,$3,$4,$5)
+     RETURNING id, monto, cuenta_id AS "cuentaId", fecha::date::text AS fecha, transaccion_id AS "transaccionId";`,
+    [miembroId, monto, soloRegistro ? null : cuentaId, transaccionId, dia]
+  );
+  return rows[0];
+}
 
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
+// Pagos de varios miembros de una vez: quedan todos o ninguno.
+router.post('/pagos', async (req, res) => {
+  const { pagos } = req.body;
+  if (!Array.isArray(pagos) || !pagos.length) throw new Error('Marca al menos un miembro');
+  res.status(201).json(await enTransaccion(async (client) => {
+    const registrados = [];
+    for (const p of pagos) registrados.push(await pagar(client, req.usuario.id, p.miembroId, p.monto, req.body));
+    return registrados;
+  }));
+});
 
-    const miembro = await client.query(
-      `SELECT m.*, d.nombre AS deuda_nombre FROM miembros_suscripcion m
-       JOIN deudas d ON d.id = m.deuda_id
-       WHERE m.id=$1 AND d.usuario_id=$2;`,
-      [req.params.id, req.usuario.id]
-    );
-    if (!miembro.rows[0]) throw new Error('Miembro no encontrado');
-
-    const cuenta = await client.query(`SELECT * FROM cuentas WHERE id=$1 AND usuario_id=$2;`, [cuentaId, req.usuario.id]);
-    if (!cuenta.rows[0]) throw new Error('Cuenta no encontrada');
-
-    const tx = await client.query(
-      `INSERT INTO transacciones (usuario_id, cuenta_id, tipo, monto, categoria, descripcion, fecha)
-       VALUES ($1,$2,'ingreso',$3,'suscripcion_familiar',$4, COALESCE($5, CURRENT_DATE))
-       RETURNING id;`,
-      [req.usuario.id, cuentaId, monto, `Pago de ${miembro.rows[0].nombre} — ${miembro.rows[0].deuda_nombre}`, fecha || null]
-    );
-
-    await client.query(`UPDATE cuentas SET saldo = saldo + $1 WHERE id=$2;`, [monto, cuentaId]);
-
-    const pago = await client.query(
-      `INSERT INTO pagos_miembro (miembro_id, monto, cuenta_id, transaccion_id, fecha)
-       VALUES ($1,$2,$3,$4, COALESCE($5, CURRENT_DATE))
-       RETURNING id, monto, cuenta_id AS "cuentaId", fecha::date::text AS fecha;`,
-      [req.params.id, monto, cuentaId, tx.rows[0].id, fecha || null]
-    );
-
-    await client.query('COMMIT');
-    res.status(201).json(pago.rows[0]);
-  } catch (e) {
-    await client.query('ROLLBACK');
-    responderError(res, e);
-  } finally {
-    client.release();
-  }
+router.post('/:id/pago', async (req, res) => {
+  res.status(201).json(await enTransaccion((client) => pagar(client, req.usuario.id, req.params.id, req.body.monto, req.body)));
 });
 
 module.exports = router;

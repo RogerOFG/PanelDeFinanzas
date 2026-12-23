@@ -14,9 +14,33 @@ Google. También es instalable como app (PWA) gracias a `manifest.json` +
 
 - Node.js (para correr el backend y para servir el frontend localmente).
 - Una base de datos PostgreSQL (por ejemplo [Neon](https://neon.tech), que
-  tiene un plan gratuito).
+  tiene un plan gratuito). Para probar en local no hace falta.
 
-## Cómo correr el proyecto en local
+## Probar la app en local
+
+En Windows, doble clic en `local.cmd`. En cualquier sistema:
+
+```bash
+cd backend
+npm install
+npm run local
+```
+
+Abre **http://localhost:3000** con datos inventados y sin pedir login. No lee
+`backend/.env` ni toca la base real: usa un PostgreSQL propio que se descarga
+la primera vez (unos 110 MB) y se guarda fuera del proyecto, en
+`%LOCALAPPDATA%\finbot-local`. Se apaga al cerrar la ventana y conserva lo que
+hiciste para la próxima vez.
+
+| Opción | Qué hace |
+|---|---|
+| `npm run local -- --limpio` | Borra lo anterior y vuelve a los datos de ejemplo. |
+| `npm run local -- --red` | Muestra una dirección para abrirla desde el celular. Mientras esté abierta, cualquiera en tu red puede entrar a esos datos de prueba. |
+
+`local.cmd` acepta las mismas opciones: `local.cmd --limpio`. Los cambios en
+`js/` y `css/` se ven al recargar; los de `backend/`, al volver a abrirla.
+
+## Correrla con tu propia base y login
 
 Son **dos procesos separados** corriendo al mismo tiempo: el backend (API) y
 el frontend (archivos estáticos). Necesitas dos terminales.
@@ -108,6 +132,17 @@ Secrets → Actions): `SSH_HOST`, `SSH_USER`, `SSH_PRIVATE_KEY`. El servidor
 necesita Docker instalado y `~/finbot` con un checkout de este repo y su
 propio `backend/.env` (no versionado — se crea a mano una vez ahí).
 
+> **Obligatorio en el `server { }` de nginx**, justo debajo de `root`. nginx
+> publica la carpeta completa del repositorio; sin esta regla, cualquiera puede
+> descargar `backend/.env` con la clave de la base de datos:
+>
+> ```nginx
+> location ~ ^/(backend|\.(?!well-known)) { return 404; }
+> ```
+>
+> Se comprueba abriendo `/backend/.env` y `/.git/config` en el navegador: los
+> dos deben dar 404.
+
 `backend/Dockerfile` es la imagen que usa ese pipeline; también sirve para
 correr el backend en contenedor en cualquier otro lado.
 
@@ -125,8 +160,13 @@ pruebas) — el service worker no se registra por HTTP plano.
 
 ## Estructura
 
+Cada sección y cada detalle es una página con su propia dirección
+(`#/deudas`, `#/deudas/5`, `#/deudas/5/miembros`), así el botón Atrás vuelve a
+la página anterior en vez de cerrar la app. La tabla de rutas está en `js/app.js`.
+
 ```
 index.html
+local.cmd             # abre la app en local con doble clic (Windows)
 manifest.json         # metadata de la PWA (nombre, íconos, colores)
 sw.js                 # service worker: cachea el shell estático, nunca /api/*
 css/style.css
@@ -137,7 +177,7 @@ js/
   ui.js               # modales, toasts, selects e inputs de dinero reutilizables
   auth.js             # login con Google + sesión propia (JWT del backend)
   exchangeRate.js      # tasa de cambio USD/COP automática
-  app.js              # navegación, notificaciones, skeletons de carga y arranque
+  app.js              # rutas, botón Atrás, skeletons de carga y arranque
   views/
     dashboard.js      # resumen: patrimonio, cuentas, movimientos recientes, próximos pagos
     cuentas.js         # cuentas multi-moneda (efectivo, banco, inversión, terceros)
@@ -145,13 +185,17 @@ js/
     metas.js           # metas de ahorro
     prestamos.js       # préstamos dados/recibidos
     deudas.js          # deudas y suscripciones (incluye miembros que comparten el pago)
-    tarjetas.js        # tarjetas de crédito: corte, compras a cuotas, cuota de manejo
+    tarjetas.js        # tarjetas de crédito: extracto, compras a cuotas, devoluciones y pagos
     historial.js       # historial mensual de ingresos/gastos por categoría
     ajustes.js         # configuración general
+    mas.js             # menú con las secciones que no caben en la barra inferior
+    notificaciones.js  # avisos de pagos por vencer o atrasados y miembros que deben
 backend/
   server.js           # arranque de Express + montaje de rutas
   db.js               # pool de Postgres + migraciones idempotentes al arrancar
   util.js             # errores en rutas async, validación de montos y fecha de Colombia
+  extracto.js         # cálculo del extracto de una tarjeta: cuotas, intereses, manejo y saldo a favor
+  local/              # entorno de prueba: `npm run local`, tablas base y datos inventados
   middleware/auth.js  # valida el JWT de sesión propio en cada request
   routes/
     auth.js           # intercambia el token de Google por la sesión propia (JWT 30 días)
@@ -159,8 +203,8 @@ backend/
     transacciones.js
     metas.js
     prestamos.js
-    deudas.js          # incluye /deudas/:id/pago y los endpoints de miembros
+    deudas.js
     miembros.js        # miembros de una suscripción compartida y sus pagos
-    tarjetas.js        # tarjetas, compras a cuotas y pago del extracto mensual
+    tarjetas.js        # tarjetas, compras, devoluciones y pago del extracto
     config.js          # preferencias generales (tasa de cambio, etc.)
 ```
